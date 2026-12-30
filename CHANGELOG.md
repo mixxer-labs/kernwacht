@@ -4,6 +4,16 @@
 
 Noch keine Änderungen.
 
+## 3.1.0 – 2026-12-30
+
+UI-Feinheiten und eine ruhigere Oberfläche beim ersten Laden.
+
+- Beim Öffnen der App erscheinen keine TypeError-Meldungen mehr in den
+  Logdateien: Alle Ansichten prüfen jetzt, ob `backend` schon bereit ist,
+  bevor sie auf dessen Eigenschaften zugreifen.
+- Der Titel „Task-Manager“ steht jetzt auf derselben Höhe wie die Titel
+  in den anderen Ansichten (16 px Innenabstand oben).
+
 ## 3.0.0 – 2026-12-30
 
 Universal für alle Linux-Distributionen, mit App-Autoupdate in der App

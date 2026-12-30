@@ -33,7 +33,7 @@ ColumnLayout {
     property string storeErrorMsg: ""
 
     readonly property int selectedCount: Object.keys(selectedIds).filter(function (k) { return selectedIds[k] }).length
-    readonly property var updateResult: backend.updates.lastResult || null
+    readonly property var updateResult: backend ? backend.updates.lastResult || null : null
 
     function hasUpdate(a) {
         if (!updateResult) return false
@@ -133,7 +133,7 @@ ColumnLayout {
     Component.onCompleted: backend.apps.scan_async()
 
     Connections {
-        target: backend.apps
+        target: backend ? backend.apps : null
         function onScanDone(res) {
             root.allApps = root.toArr(res.apps)
             root.scanErrorMsg = ""
@@ -150,7 +150,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend
+        target: backend ? backend : null
         function onPreviewDone(preview) {
             root.uninstallPreview = preview
             root.deleteData = false
@@ -166,7 +166,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.installer
+        target: backend ? backend.installer : null
         function onAllDone(res) {
             if (!res) return
             if (res.kind === "uninstall") {
@@ -233,7 +233,7 @@ ColumnLayout {
             visible: root.mode === "installed"
             text: root.selectMode ? "Fertig" : "Auswählen"
             selected: root.selectMode
-            enabled: !backend.operationBusy
+            enabled: !(backend && backend.operationBusy)
             onClicked: {
                 if (root.selectMode) root.clearSelection()
                 else root.selectMode = true
@@ -242,7 +242,7 @@ ColumnLayout {
         PillButton {
             visible: root.mode === "installed"
             text: "Aktualisieren"
-            enabled: !backend.apps.scanning && !backend.operationBusy
+            enabled: !(backend && backend.apps.scanning) && !(backend && backend.operationBusy)
             onClicked: backend.apps.scan_async()
         }
     }
@@ -354,7 +354,7 @@ ColumnLayout {
                         Controls.MenuItem { text: "Details"; onTriggered: root.detailApp = modelData }
                         Controls.MenuSeparator {}
                         Controls.MenuItem {
-                            enabled: !appCard.isCritical && !backend.operationBusy
+                            enabled: !appCard.isCritical && !(backend && backend.operationBusy)
                             text: appCard.isCritical ? "Systemkomponente – geschützt" : "Deinstallieren …"
                             onTriggered: {
                                 if (appCard.isCritical) return
@@ -479,7 +479,7 @@ ColumnLayout {
                             PillButton {
                                 visible: appCard.upd
                                 text: "Aktualisieren"
-                                enabled: !backend.operationBusy
+                                enabled: !(backend && backend.operationBusy)
                                 onClicked: root.updateApp(modelData)
                             }
                         }
@@ -497,7 +497,7 @@ ColumnLayout {
                             }
                             Controls.MenuItem { text: "Details"; onTriggered: root.detailApp = modelData }
                             Controls.MenuItem {
-                                enabled: !appCard.isCritical && !backend.operationBusy
+                                enabled: !appCard.isCritical && !(backend && backend.operationBusy)
                                 text: appCard.isCritical ? "Systemkomponente – geschützt" : "Deinstallieren …"
                                 onTriggered: {
                                     if (appCard.isCritical) return
@@ -517,12 +517,12 @@ ColumnLayout {
                 spacing: 8
                 Controls.BusyIndicator {
                     Layout.alignment: Qt.AlignHCenter
-                    visible: backend.apps.scanning
-                    running: backend.apps.scanning
+                    visible: !!(backend && backend.apps.scanning)
+                    running: !!(backend && backend.apps.scanning)
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: backend.apps.scanning ? "Installierte Apps werden geladen …" : "Keine Apps gefunden."
+                    text: (backend && backend.apps.scanning) ? "Installierte Apps werden geladen …" : "Keine Apps gefunden."
                     font.family: Theme.fontFamily
                     font.pixelSize: Math.round(13 * Theme.fontScale)
                     color: Theme.textSecondary
@@ -582,8 +582,8 @@ ColumnLayout {
                     }
                     PrimaryButton {
                         text: "Suchen"
-                        enabled: root.storeQuery.trim().length >= 2 && !backend.apps.searching
-                        busy: backend.apps.searching
+                        enabled: root.storeQuery.trim().length >= 2 && !(backend && backend.apps.searching)
+                        busy: !!(backend && backend.apps.searching)
                         onClicked: backend.apps.search_store_async(root.storeQuery.trim())
                     }
                 }
@@ -624,7 +624,7 @@ ColumnLayout {
         }
 
         Card {
-            visible: backend.installer.busy && root.installingAppId.length > 0
+            visible: !!(backend && backend.installer.busy) && root.installingAppId.length > 0
             Layout.fillWidth: true
             contentMargins: 12
             RowLayout {
@@ -745,7 +745,7 @@ ColumnLayout {
                     PrimaryButton {
                         visible: !modelData.installed
                         text: "Details"
-                        enabled: !backend.installer.busy
+                        enabled: !(backend && backend.installer.busy)
                         onClicked: root.storeDetailApp = modelData
                     }
                 }
@@ -765,12 +765,12 @@ ColumnLayout {
                 spacing: 8
                 Controls.BusyIndicator {
                     Layout.alignment: Qt.AlignHCenter
-                    visible: backend.apps.searching
-                    running: backend.apps.searching
+                    visible: !!(backend && backend.apps.searching)
+                    running: !!(backend && backend.apps.searching)
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: backend.apps.searching
+                    text: (backend && backend.apps.searching)
                         ? "Durchsuche App-Quellen …"
                         : (root.storeQuery.trim().length >= 2
                             ? "Keine passende App gefunden."
@@ -806,7 +806,7 @@ ColumnLayout {
             }
             PillButton {
                 text: "Alle ausgewählten deinstallieren"
-                enabled: !backend.operationBusy
+                enabled: !(backend && backend.operationBusy)
                 onClicked: root.startBatchUninstall()
             }
         }
@@ -877,7 +877,7 @@ ColumnLayout {
             PrimaryButton {
                 visible: root.detailApp !== null && root.hasUpdate(root.detailApp)
                 text: "Aktualisieren"
-                enabled: !backend.operationBusy
+                enabled: !(backend && backend.operationBusy)
                 onClicked: {
                     root.updateApp(root.detailApp)
                     detailDialog.reject()
@@ -952,7 +952,7 @@ ColumnLayout {
                 Layout.fillWidth: true
             }
             Text {
-                visible: backend.installer.busy && root.installingAppId.length > 0
+                visible: !!(backend && backend.installer.busy) && root.installingAppId.length > 0
                 text: "Installation läuft …"
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.round(12 * Theme.fontScale)
@@ -965,10 +965,10 @@ ColumnLayout {
             PillButton { text: "Abbrechen"; onClicked: storeDetailDialog.reject() }
             PrimaryButton {
                 visible: root.storeDetailApp !== null && !root.storeDetailApp.installed
-                text: backend.installer.busy && root.installingAppId === (root.storeDetailApp ? root.storeDetailApp.app_id : "")
+                text: (backend && backend.installer.busy) && root.installingAppId === (root.storeDetailApp ? root.storeDetailApp.app_id : "")
                     ? "Installiere …" : "Installieren"
-                enabled: !backend.installer.busy
-                busy: backend.installer.busy && root.installingAppId === (root.storeDetailApp ? root.storeDetailApp.app_id : "")
+                enabled: !(backend && backend.installer.busy)
+                busy: !!(backend && backend.installer.busy) && root.installingAppId === (root.storeDetailApp ? root.storeDetailApp.app_id : "")
                 onClicked: {
                     root.installingAppId = root.storeDetailApp.app_id
                     backend.installer.start_install_app(
@@ -1169,7 +1169,7 @@ ColumnLayout {
             }
             PrimaryButton {
                 text: "Jetzt deinstallieren"
-                enabled: !!(root.batchPreview && root.batchPreview.removable_count > 0 && !backend.installer.busy)
+                enabled: !!(root.batchPreview && root.batchPreview.removable_count > 0 && !(backend && backend.installer.busy))
                 onClicked: {
                     if (root.batchPreview && root.batchPreview.removable_count > 0)
                         backend.installer.start_uninstall_batch(root.batchPreview, root.deleteData)

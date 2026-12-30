@@ -48,7 +48,7 @@ ColumnLayout {
             if (root.disks[i].mount === "/") return root.disks[i]
         return root.disks.length > 0 ? root.disks[0] : ({})
     }
-    readonly property var insights: root.toArr(backend.insightsList)
+    readonly property var insights: backend ? root.toArr(backend.insightsList) : []
     readonly property var firstInsight: root.insights.length > 0 ? root.insights[0] : null
 
     readonly property var userGroups: {
@@ -74,7 +74,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.monitor
+        target: backend ? backend.monitor : null
         function onTick(s) { root.snap = s }
     }
 
@@ -148,6 +148,7 @@ ColumnLayout {
     // ------------------------------------------------------------ Kopf
     RowLayout {
         Layout.fillWidth: true
+        Layout.topMargin: 16
         spacing: 10
 
         ColumnLayout {

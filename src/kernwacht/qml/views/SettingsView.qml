@@ -12,22 +12,22 @@ ColumnLayout {
 
     signal toastRequested(string msg, bool isError)
 
-    property string themeMode: backend.settings.value("theme") || "dark"
-    property string bgInterval: backend.settings.value("background_interval") || "daily"
-    property bool autoCheck: backend.settings.value("auto_check") !== false
-    property bool notifications: backend.settings.value("notifications") !== false
-    property bool reduceTransparency: backend.settings.value("reduce_transparency") === true
-    property bool reduceMotion: backend.settings.value("reduce_motion") === true
-    property bool passwordless: backend.passwordlessEnabled
-    property bool timerActive: backend.settings.timer_active()
+    property string themeMode: backend ? backend.settings.value("theme") || "dark" : "dark"
+    property string bgInterval: backend ? backend.settings.value("background_interval") || "daily" : "daily"
+    property bool autoCheck: backend ? backend.settings.value("auto_check") !== false : true
+    property bool notifications: backend ? backend.settings.value("notifications") !== false : true
+    property bool reduceTransparency: backend ? backend.settings.value("reduce_transparency") === true : false
+    property bool reduceMotion: backend ? backend.settings.value("reduce_motion") === true : false
+    property bool passwordless: backend ? backend.passwordlessEnabled : false
+    property bool timerActive: backend ? backend.settings.timer_active() : false
     property var cleanItems: []
     property var cleanSel: ({})
     property var autostartEntries: []
     property var powerList: []
     property string powerCurrent: ""
-    property var appInfo: backend.appUpdate ? backend.appUpdate.info : ({})
-    property bool appAutoUpdate: backend.settings.value("app_updates_enabled") !== false
-    property string textSize: backend.settings.value("text_size") || "standard"
+    property var appInfo: backend && backend.appUpdate ? backend.appUpdate.info : ({})
+    property bool appAutoUpdate: backend ? backend.settings.value("app_updates_enabled") !== false : true
+    property string textSize: backend ? backend.settings.value("text_size") || "standard" : "standard"
 
     function toArr(x) {
         if (!x) return []
@@ -86,7 +86,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.settings
+        target: backend ? backend.settings : null
         function onTimerStateChanged() { root.timerActive = backend.settings.timer_active() }
         function onChanged() {
             root.reduceTransparency = backend.settings.value("reduce_transparency") === true
@@ -102,7 +102,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend
+        target: backend ? backend : null
         function onPasswordlessStateChanged() { root.passwordless = backend.passwordlessEnabled }
         function onPasswordlessFinished(ok) {
             root.passwordless = backend.passwordlessEnabled
@@ -115,7 +115,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.cleaner
+        target: backend ? backend.cleaner : null
         function onSizesDone(res) {
             root.cleanItems = root.toArr(res.items)
             var s = {}
@@ -125,7 +125,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.installer
+        target: backend ? backend.installer : null
         function onAllDone(res) {
             if (res && res.kind === "clean") {
                 var hasFail = res.failed && res.failed.length > 0
@@ -140,12 +140,12 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.autostart
+        target: backend ? backend.autostart : null
         function onChanged() { root.autostartEntries = root.toArr(backend.autostartList()) }
     }
 
     Connections {
-        target: backend.power
+        target: backend ? backend.power : null
         function onProfileChanged(p) { root.powerCurrent = p }
     }
 
@@ -222,7 +222,7 @@ ColumnLayout {
                             visible: !!(root.appInfo && root.appInfo.state === "available" && root.appInfo.can_update)
                             text: "Kernwacht " + root.appInfo.latest + " installieren & neu starten"
                             busy: !!(root.appInfo && root.appInfo.installing)
-                            enabled: !backend.operationBusy || !!(root.appInfo && root.appInfo.installing)
+                            enabled: !(backend && backend.operationBusy) || !!(root.appInfo && root.appInfo.installing)
                             onClicked: backend.appUpdate.install_async()
                         }
                         PillButton {
@@ -325,7 +325,7 @@ ColumnLayout {
                         }
                         AppleSwitch {
                             checked: root.passwordless
-                            enabled: !backend.operationBusy
+                            enabled: !(backend && backend.operationBusy)
                             onToggled: (on) => {
                                 if (!backend.setPasswordlessUpdates(on))
                                     root.toastRequested("Die Einstellung konnte gerade nicht geändert werden – ein anderer Vorgang läuft.", true)
@@ -597,8 +597,8 @@ ColumnLayout {
                         }
                         PrimaryButton {
                             text: "Jetzt aufräumen"
-                            enabled: !backend.operationBusy && root.cleanItems.length > 0
-                            busy: backend.installer.busy
+                            enabled: !(backend && backend.operationBusy) && root.cleanItems.length > 0
+                            busy: !!(backend && backend.installer.busy)
                             onClicked: root.cleanNow()
                         }
                     }
@@ -666,7 +666,7 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Energieprofil (nur wenn verfügbar)
             Card {
-                visible: backend.powerAvailable() && root.toArr(backend.powerChoices()).length > 0
+                visible: !!(backend && backend.powerAvailable()) && root.toArr(backend ? backend.powerChoices() : []).length > 0
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -852,7 +852,7 @@ ColumnLayout {
                         color: Theme.textPrimary
                     }
                     Text {
-                        text: "Kernwacht · Version " + backend.version()
+                        text: "Kernwacht · Version " + (backend ? backend.version() : "")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -864,7 +864,7 @@ ColumnLayout {
                         color: Theme.textSecondary
                     }
                     Text {
-                        visible: !!backend.helperDrift
+                        visible: !!(backend && backend.helperDrift)
                         text: "Hinweis: Die installierte System-Hilfe weicht von der App-Version ab. Für saubere Updates bitte die System-Hilfe einmalig mit dem sudo-Befehl aus install.sh neu installieren."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
@@ -873,14 +873,14 @@ ColumnLayout {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: !backend.polkitInstalled
+                        text: !(backend && backend.polkitInstalled)
                             ? "System-Richtlinie (Polkit) nicht installiert: Updates laufen mit Passwortabfrage. Für passwortfreie Updates einmalig den sudo-Befehl aus install.sh ausführen. Apps aktualisieren geht unabhängig davon."
                             : (backend.helper.helperAvailable()
                                 ? "System-Änderungen: bereit – du wirst nur bei Bedarf um dein Passwort gebeten."
                                 : "System-Änderungen: Helfer-Datei nicht gefunden – Updates installieren ist dann nicht möglich.")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
-                        color: backend.polkitInstalled && backend.helper.helperAvailable() ? Theme.textSecondary : Theme.warn
+                        color: backend && backend.polkitInstalled && backend.helper.helperAvailable() ? Theme.textSecondary : Theme.warn
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }

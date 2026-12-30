@@ -12,12 +12,12 @@ ColumnLayout {
 
     signal toastRequested(string msg, bool isError)
 
-    property var result: backend.updates.lastResult || null
+    property var result: backend ? backend.updates.lastResult || null : null
     property string statusText: ""
     property string errorText: ""
     property string logText: ""
     property bool logVisible: false
-    property bool checking: backend.updates.checking
+    property bool checking: backend ? backend.updates.checking : false
     property bool systemExpanded: false
     property bool rebootDismissed: false
     property bool historyOpen: false
@@ -32,12 +32,12 @@ ColumnLayout {
     property var selTools: ({})
     property var selStandalone: ({})
     property var selAppImage: ({})
-    property var appInfo: backend.appUpdate ? backend.appUpdate.info : ({})
-    property bool seenWelcome: backend.settings.value("seen_welcome") === true
+    property var appInfo: backend && backend.appUpdate ? backend.appUpdate.info : ({})
+    property bool seenWelcome: backend ? backend.settings.value("seen_welcome") === true : false
     // Fehlertext blockiert die Anzeige nur, wenn es keine installierbaren Ergebnisse gibt
     readonly property bool hasErrorNoResult: errorText.length > 0 && !(result && result.total > 0)
 
-    readonly property bool busy: backend.installer.busy
+    readonly property bool busy: backend ? backend.installer.busy : false
     readonly property real activeProgress: {
         if (checking) return Math.max(0.12, checkProgressFrac)
         if (busy && installTotalSteps > 0) return Math.min(1.0, Math.max(0.08, installDoneSteps / installTotalSteps))
@@ -292,7 +292,7 @@ ColumnLayout {
 
     // ------------------------------------------------------------ Signale
     Connections {
-        target: backend.updates
+        target: backend ? backend.updates : null
         function onCheckingChanged(c) { root.checking = c }
         function onCheckDone(res) {
             root.checking = false
@@ -322,7 +322,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.installer
+        target: backend ? backend.installer : null
         function onStepStarted(label) { root.statusText = label }
         function onStepResult(kind, ok) { root.installDoneSteps += 1 }
         function onLog(line) { root.logText += line + "\n" }
@@ -338,7 +338,7 @@ ColumnLayout {
     }
 
     Connections {
-        target: backend.history
+        target: backend ? backend.history : null
         function onTimelineDone(entries) { root.historyEntries = root.toArr(entries) }
     }
 
@@ -394,7 +394,7 @@ ColumnLayout {
                     spacing: 12
                     Text {
                         Layout.fillWidth: true
-                        text: "Kernwacht " + (root.appInfo ? root.appInfo.latest : "") + " ist verfügbar. Mit geprüfter Prüfsumme – installiert wird nur nach deinem Klick."
+                        text: "Kernwacht" + (root.appInfo && root.appInfo.latest ? " " + root.appInfo.latest : "") + " ist verfügbar. Mit geprüfter Prüfsumme – installiert wird nur nach deinem Klick."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(13 * Theme.fontScale)
                         color: Theme.textPrimary
@@ -489,8 +489,8 @@ ColumnLayout {
                         }
 
                         Text {
-                            visible: errorText.length > 0 && result && result.total > 0 && !checking && !busy
-                            text: "Einige Quellen konnten nicht geprüft werden: " + root.errorText + " Die gefundenen Updates kannst du trotzdem installieren."
+                            visible: root.errorText.trim().length > 0 && result && result.total > 0 && !checking && !busy
+                            text: "Einige Quellen konnten nicht geprüft werden: " + root.errorText.trim() + " Die gefundenen Updates kannst du trotzdem installieren."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.warn
@@ -528,8 +528,8 @@ ColumnLayout {
                         }
 
                         Text {
-                            visible: root.skippedSources.length > 0 && !checking && !busy
-                            text: "Nicht gefunden und deshalb übersprungen: " + root.skippedSources.join(", ") + "."
+                            visible: root.skippedSources.filter(function (s) { return String(s).trim().length > 0 }).length > 0 && !checking && !busy
+                            text: "Nicht gefunden und deshalb übersprungen: " + root.skippedSources.filter(function (s) { return String(s).trim().length > 0 }).join(", ") + "."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
