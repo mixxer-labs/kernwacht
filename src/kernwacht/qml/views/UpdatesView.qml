@@ -32,6 +32,10 @@ ColumnLayout {
     property var selTools: ({})
     property var selStandalone: ({})
     property var selAppImage: ({})
+    property var appInfo: backend.appUpdate ? backend.appUpdate.info : ({})
+    property bool seenWelcome: backend.settings.value("seen_welcome") === true
+    // Fehlertext blockiert die Anzeige nur, wenn es keine installierbaren Ergebnisse gibt
+    readonly property bool hasErrorNoResult: errorText.length > 0 && !(result && result.total > 0)
 
     readonly property bool busy: backend.installer.busy
     readonly property real activeProgress: {
@@ -133,6 +137,16 @@ ColumnLayout {
         n += Object.keys(selStandalone).filter(function (k) { return selStandalone[k] }).length
         n += Object.keys(selAppImage).filter(function (k) { return selAppImage[k] }).length
         return n
+    }
+
+    function sumSelectedSize() {
+        var t = 0
+        root.dnfItems.forEach(function (x) { if (selDnf[x.name] && x.size) t += x.size })
+        root.fpItems.forEach(function (x) { if (selFp[x.scope + ":" + x.app_id] && x.size) t += x.size })
+        root.fwItems.forEach(function (x) { if (x.size) t += x.size })
+        root.runtimeItems.forEach(function (x) { if (x.size) t += x.size })
+        root.toolItems.forEach(function (x) { if (x.size) t += x.size })
+        return t
     }
 
     function allSelected() {
@@ -339,6 +353,67 @@ ColumnLayout {
             width: parent.width
             spacing: 14
 
+            // ------------------------------------------------------------ Begrüßung (nur beim ersten Start)
+            Card {
+                visible: !root.seenWelcome
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: "Willkommen bei Kernwacht"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        text: "Hier aktualisierst du alles an einem Ort: Apps, Laufzeiten, Systempakete, Firmware und Werkzeuge. Es wird nichts ohne deine Auswahl installiert – du siehst immer, was sich ändert."
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: Theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    PillButton {
+                        text: "Verstanden"
+                        onClicked: {
+                            root.seenWelcome = true
+                            backend.settings.set("seen_welcome", true)
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ Kernwacht-Update verfügbar
+            Card {
+                visible: !!(root.appInfo && root.appInfo.state === "available")
+                Layout.fillWidth: true
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Kernwacht " + (root.appInfo ? root.appInfo.latest : "") + " ist verfügbar. Mit geprüfter Prüfsumme – installiert wird nur nach deinem Klick."
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(13 * Theme.fontScale)
+                        color: Theme.textPrimary
+                        wrapMode: Text.WordWrap
+                    }
+                    PrimaryButton {
+                        visible: !!(root.appInfo && root.appInfo.can_update)
+                        text: "Kernwacht aktualisieren"
+                        busy: !!(root.appInfo && root.appInfo.installing)
+                        onClicked: backend.appUpdate.install_async()
+                    }
+                    PillButton {
+                        visible: !!(root.appInfo && !root.appInfo.can_update)
+                        text: "Release-Seite öffnen"
+                        onClicked: backend.appUpdate.open_release_page()
+                    }
+                }
+            }
+
             // ------------------------------------------------------------ Hero
             Card {
                 glass: true
@@ -355,26 +430,26 @@ ColumnLayout {
                         width: 54; height: 54; radius: 27
                         color: root.checking ? Qt.alpha(Theme.accent, 0.16)
                              : busy ? Qt.alpha(Theme.accent, 0.16)
-                             : errorText.length > 0 ? Qt.alpha(Theme.danger, 0.14)
+                             : root.hasErrorNoResult ? Qt.alpha(Theme.danger, 0.14)
                              : (result && result.total > 0) ? Qt.alpha(Theme.accent, 0.16)
                              : Qt.alpha(Theme.ok, 0.15)
-                        border.color: root.errorText.length > 0 ? Qt.alpha(Theme.danger, 0.45)
+                        border.color: root.hasErrorNoResult ? Qt.alpha(Theme.danger, 0.45)
                             : Qt.alpha(Theme.accent, 0.22)
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: root.checking || root.busy ? "⟳"
-                                : root.errorText.length > 0 ? "!"
+                                : root.hasErrorNoResult ? "!"
                                 : (result && result.total > 0) ? String(result.total) : "✓"
                             font.family: Theme.fontFamily
-                            font.pixelSize: (result && result.total > 0 && !root.checking && !root.busy) ? 20 : 24
+                            font.pixelSize: Math.round(((result && result.total > 0 && !root.checking && !root.busy) ? 20 : 24) * Theme.fontScale)
                             font.weight: Font.Bold
-                            color: root.errorText.length > 0 ? Theme.danger
+                            color: root.hasErrorNoResult ? Theme.danger
                                 : (result && result.total > 0) || root.checking || root.busy ? Theme.accent : Theme.ok
                         }
                         RotationAnimator on rotation {
-                            running: root.checking || root.busy
+                            running: (root.checking || root.busy) && !Theme.reduceMotion
                             from: 0; to: 360; duration: 1400; loops: Animation.Infinite
                             easing.type: Easing.Linear
                         }
@@ -387,13 +462,13 @@ ColumnLayout {
                         Text {
                             text: root.checking ? "Suche nach Updates …"
                                 : root.busy ? "Installiere Updates …"
-                                : root.errorText.length > 0 ? "Suche fehlgeschlagen"
+                                : root.hasErrorNoResult ? "Suche fehlgeschlagen"
                                 : result === null ? "Bereit zur Prüfung"
                                 : result.total > 0
                                     ? result.total + (result.total === 1 ? " Update verfügbar" : " Updates verfügbar")
                                     : "Dein System ist aktuell"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 24
+                            font.pixelSize: Math.round(24 * Theme.fontScale)
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                             wrapMode: Text.WordWrap
@@ -403,18 +478,28 @@ ColumnLayout {
                         Text {
                             text: root.busy && statusText.length > 0 ? statusText
                                 : root.checking && statusText.length > 0 ? statusText
-                                : root.errorText.length > 0 ? root.errorText
+                                : root.hasErrorNoResult ? root.errorText
                                 : result && result.ts ? root.fmtWhen(result.ts)
                                 : "Prüft Apps, Laufzeiten, Systempakete, Firmware und Werkzeuge."
                             font.family: Theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: Math.round(13 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
 
                         Text {
-                            visible: result && result.total > 0 && !checking && !busy && errorText.length === 0
+                            visible: errorText.length > 0 && result && result.total > 0 && !checking && !busy
+                            text: "Einige Quellen konnten nicht geprüft werden: " + root.errorText + " Die gefundenen Updates kannst du trotzdem installieren."
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            color: Theme.warn
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            visible: result && result.total > 0 && !checking && !busy
                             text: {
                                 var parts = []
                                 if (root.appsCount > 0) parts.push(root.appsCount + " Apps")
@@ -428,15 +513,15 @@ ColumnLayout {
                                 return parts.join(" · ")
                             }
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                         }
 
                         Text {
-                            visible: !!(result && result.total > 0 && !checking && !busy && errorText.length === 0)
+                            visible: !!(result && result.total > 0 && !checking && !busy)
                             text: "Häkchen setzen und auswählen, was aktualisiert wird – nichts passiert ohne deine Auswahl. Systempakete fragen nach deinem Passwort, Apps und Werkzeuge werden in deinem Benutzerordner aktualisiert."
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -446,7 +531,7 @@ ColumnLayout {
                             visible: root.skippedSources.length > 0 && !checking && !busy
                             text: "Nicht gefunden und deshalb übersprungen: " + root.skippedSources.join(", ") + "."
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -471,7 +556,7 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     text: "Ein Neustart wird empfohlen, weil der Systemkern erneuert wurde."
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: Math.round(12 * Theme.fontScale)
                                     color: Theme.textPrimary
                                     wrapMode: Text.WordWrap
                                 }
@@ -494,16 +579,16 @@ ColumnLayout {
                         PrimaryButton {
                             Layout.alignment: Qt.AlignRight
                             visible: !checking && !busy
-                            text: root.errorText.length > 0 ? "Erneut versuchen"
-                                : result && result.total > 0
+                            text: result && result.total > 0
                                     ? (root.totalSelected() < (result.total || 0) && root.totalSelected() > 0
                                         ? root.totalSelected() + " von " + result.total + " Updates installieren"
                                         : result.total + " Updates installieren")
+                                    : root.hasErrorNoResult ? "Erneut versuchen"
                                     : "Nach Updates suchen"
-                            enabled: errorText.length > 0 || !result || result.total === 0 || totalSelected() > 0
+                            enabled: !(result && result.total > 0) || totalSelected() > 0
                             onClicked: {
-                                if (errorText.length > 0 || !result || result.total === 0) root.doCheck()
-                                else root.install()
+                                if (result && result.total > 0) installConfirmDialog.open()
+                                else root.doCheck()
                             }
                         }
                         PrimaryButton {
@@ -545,7 +630,7 @@ ColumnLayout {
                     text: statusText.length > 0 ? statusText + "  (" + Math.round(root.activeProgress * 100) + " %)"
                         : Math.round(root.activeProgress * 100) + " % abgeschlossen"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 12
+                    font.pixelSize: Math.round(12 * Theme.fontScale)
                     color: Theme.textSecondary
                 }
             }
@@ -557,27 +642,53 @@ ColumnLayout {
                 spacing: 10
                 Text {
                     visible: root.totalSelected() < (result ? result.total : 0)
+                    focus: true
+                    activeFocusOnTab: visible
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Alle auswählen"
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            root.selectAll(true)
+                            event.accepted = true
+                        }
+                    }
                     text: "Alle auswählen"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     font.weight: Font.Medium
                     color: Theme.accent
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.selectAll(true)
+                        onClicked: {
+                            parent.forceActiveFocus()
+                            root.selectAll(true)
+                        }
                     }
                 }
                 Text {
                     visible: root.totalSelected() > 0
+                    focus: true
+                    activeFocusOnTab: visible
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Auswahl aufheben"
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            root.selectAll(false)
+                            event.accepted = true
+                        }
+                    }
                     text: "Auswahl aufheben"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     color: Theme.textSecondary
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.selectAll(false)
+                        onClicked: {
+                            parent.forceActiveFocus()
+                            root.selectAll(false)
+                        }
                     }
                 }
                 Item { Layout.fillWidth: true }
@@ -612,7 +723,7 @@ ColumnLayout {
                     Text {
                         text: "Deine Apps"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
@@ -620,7 +731,7 @@ ColumnLayout {
                     Text {
                         text: (root.fpItems.length + root.appDnfItems.length) + " Updates"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -646,7 +757,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.name || modelData.app_id
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -658,7 +769,7 @@ ColumnLayout {
                                     : modelData.version)
                                     + (root.fmtBytes(parseInt(modelData.size)) ? " · " + root.fmtBytes(parseInt(modelData.size)) : "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                             }
@@ -687,7 +798,7 @@ ColumnLayout {
                             Text {
                                 text: (modelData.app_name || modelData.name) + (modelData.security ? "  ·  Sicherheit" : "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -699,7 +810,7 @@ ColumnLayout {
                                     : String(modelData.version).split("-")[0])
                                     + (root.fmtBytes(modelData.size) ? " · " + root.fmtBytes(modelData.size) + " Download" : "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                             }
@@ -728,14 +839,14 @@ ColumnLayout {
                         Text {
                             text: "Flatpak-Laufzeiten"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * Theme.fontScale)
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                         }
                         Text {
                             text: "Bausteine für Flatpak-Apps (z. B. Grafiktreiber und Designs). Sie werden oft automatisch mit Apps aktualisiert – hier kannst du sie einzeln auswählen."
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -744,7 +855,7 @@ ColumnLayout {
                     Text {
                         text: root.runtimeItems.length + (root.runtimeItems.length === 1 ? " Update" : " Updates")
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -771,7 +882,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.name || modelData.app_id || modelData.ref
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -783,7 +894,7 @@ ColumnLayout {
                                     : (modelData.version || modelData.ref))
                                     + (modelData.origin ? " · " + modelData.origin : "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -799,7 +910,7 @@ ColumnLayout {
                                 anchors.centerIn: parent
                                 text: modelData.scope === "system" ? "Für alle Benutzer" : "Nur für dich"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 10
+                                font.pixelSize: Math.round(10 * Theme.fontScale)
                                 color: Theme.textSecondary
                             }
                         }
@@ -827,14 +938,14 @@ ColumnLayout {
                         Text {
                             text: "Werkzeuge & Entwicklung"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * Theme.fontScale)
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                         }
                         Text {
                             text: "Global installierte Werkzeuge für npm, Cargo und rustup. Sie werden ohne Administratorpasswort in deinem Benutzerordner aktualisiert."
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -843,7 +954,7 @@ ColumnLayout {
                     Text {
                         text: root.toolItems.length + (root.toolItems.length === 1 ? " Update" : " Updates")
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -870,7 +981,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.name
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -882,7 +993,7 @@ ColumnLayout {
                                     : modelData.version)
                                     + (modelData.needs_root ? " · Administratorrechte nötig" : " · kein Passwort nötig")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -898,7 +1009,7 @@ ColumnLayout {
                                 anchors.centerIn: parent
                                 text: root.sourceLabel(modelData.source)
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 10
+                                font.pixelSize: Math.round(10 * Theme.fontScale)
                                 font.weight: Font.DemiBold
                                 color: Theme.accent
                             }
@@ -928,7 +1039,7 @@ ColumnLayout {
                         Text {
                             text: "Eigenständige Apps"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * Theme.fontScale)
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                         }
@@ -937,7 +1048,7 @@ ColumnLayout {
                                 + "Kernwacht lädt die offizielle neue Fassung, prüft sie und installiert sie selbst – "
                                 + "bei Bedarf mit Administratorrechten über den gesicherten Helfer."
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -946,7 +1057,7 @@ ColumnLayout {
                     Text {
                         text: root.autoStandaloneItems.length + (root.autoStandaloneItems.length === 1 ? " Update" : " Updates")
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -973,7 +1084,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.name || modelData.app || "Eigenständige App"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -985,7 +1096,7 @@ ColumnLayout {
                                     : modelData.version)
                                     + " · kein Passwort nötig"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -1015,7 +1126,7 @@ ColumnLayout {
                                 Text {
                                     text: modelData.name || modelData.app || "Eigenständige App"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 14
+                                    font.pixelSize: Math.round(14 * Theme.fontScale)
                                     font.weight: Font.Medium
                                     color: Theme.textPrimary
                                     elide: Text.ElideRight
@@ -1027,7 +1138,7 @@ ColumnLayout {
                                         : modelData.version)
                                         + " · bitte selbst aktualisieren"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: Math.round(12 * Theme.fontScale)
                                     color: Theme.textSecondary
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -1043,7 +1154,7 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     text: modelData.manual ? "Manuell" : "Automatisch"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.warn
                                 }
@@ -1053,7 +1164,7 @@ ColumnLayout {
                             visible: (modelData.hint || "").length > 0
                             text: "So geht’s: " + (modelData.hint || "")
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -1063,7 +1174,7 @@ ColumnLayout {
                             visible: (modelData.url || "").length > 0
                             text: "Hersteller-Seite öffnen"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             font.weight: Font.Medium
                             color: Theme.accent
                             Layout.leftMargin: 46
@@ -1095,7 +1206,7 @@ ColumnLayout {
                         Text {
                             text: "System & Sicherheit"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * Theme.fontScale)
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                         }
@@ -1104,7 +1215,7 @@ ColumnLayout {
                                 + (root.securityCount > 0 ? " · davon " + root.securityCount + " Sicherheit" : "")
                                 + (root.systemTotalSize > 0 ? " · " + root.fmtBytes(root.systemTotalSize) + " Download" : "")
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                         }
                     }
@@ -1138,7 +1249,7 @@ ColumnLayout {
                                 Text {
                                     text: modelData.name
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: Math.round(13 * Theme.fontScale)
                                     color: Theme.textPrimary
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -1154,7 +1265,7 @@ ColumnLayout {
                                         anchors.centerIn: parent
                                         text: "Sicherheit"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Math.round(10 * Theme.fontScale)
                                         font.weight: Font.DemiBold
                                         color: Theme.ok
                                     }
@@ -1163,7 +1274,7 @@ ColumnLayout {
                                     text: String(modelData.version).split("-")[0]
                                         + (root.fmtBytes(modelData.size) ? " · " + root.fmtBytes(modelData.size) : "")
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: Math.round(12 * Theme.fontScale)
                                     color: Theme.textSecondary
                                 }
                             }
@@ -1190,7 +1301,7 @@ ColumnLayout {
                     Text {
                         text: "Geräte-Firmware"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
@@ -1198,7 +1309,7 @@ ColumnLayout {
                     Text {
                         text: root.fwItems.length + (root.fwItems.length === 1 ? " Update" : " Updates")
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -1221,7 +1332,7 @@ ColumnLayout {
                         Text {
                             text: modelData.name + ": " + (modelData.current && modelData.current.length > 0 ? modelData.current + " → " : "") + (modelData.release || "")
                             font.family: Theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: Math.round(13 * Theme.fontScale)
                             color: Theme.textPrimary
                             elide: Text.ElideRight
                             Layout.fillWidth: true
@@ -1252,14 +1363,14 @@ ColumnLayout {
                             Text {
                                 text: "AppImages"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 16
+                                font.pixelSize: Math.round(16 * Theme.fontScale)
                                 font.weight: Font.DemiBold
                                 color: Theme.textPrimary
                             }
                             Text {
                                 text: "Programme als einzelne Datei. Mit .zsync-Datei aktualisiert Kernwacht sie direkt (nur geänderte Teile werden geladen); ohne .zsync bitte in der App nach Updates suchen."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -1289,7 +1400,7 @@ ColumnLayout {
                                 Text {
                                     text: modelData.name
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: Math.round(13 * Theme.fontScale)
                                     font.weight: Font.Medium
                                     color: Theme.textPrimary
                                     elide: Text.ElideRight
@@ -1298,7 +1409,7 @@ ColumnLayout {
                                 Text {
                                     text: modelData.path || ""
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 11
+                                    font.pixelSize: Math.round(11 * Theme.fontScale)
                                     color: Theme.textSecondary
                                     elide: Text.ElideMiddle
                                     Layout.fillWidth: true
@@ -1312,11 +1423,11 @@ ColumnLayout {
                                 Text {
                                     id: manualTxt
                                     anchors.centerIn: parent
-                                    text: "Manuell"
+                                    text: modelData.manual ? "Manuell" : "Automatisch"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
-                                    color: Theme.warn
+                                    color: modelData.manual ? Theme.warn : Theme.accent
                                 }
                             }
                         }
@@ -1341,7 +1452,7 @@ ColumnLayout {
                         Text {
                             anchors.centerIn: parent
                             text: "✓"
-                            font.pixelSize: 27
+                            font.pixelSize: Math.round(27 * Theme.fontScale)
                             font.weight: Font.Bold
                             color: Theme.ok
                         }
@@ -1350,7 +1461,7 @@ ColumnLayout {
                         Layout.alignment: Qt.AlignHCenter
                         text: "Alles auf dem neuesten Stand."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 15
+                        font.pixelSize: Math.round(15 * Theme.fontScale)
                         font.weight: Font.Medium
                         color: Theme.textPrimary
                     }
@@ -1358,7 +1469,7 @@ ColumnLayout {
                         Layout.alignment: Qt.AlignHCenter
                         text: result && result.ts ? root.fmtWhen(result.ts) : ""
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -1380,7 +1491,7 @@ ColumnLayout {
                     Text {
                         text: root.busy ? (statusText.length > 0 ? statusText : "Installiere …") : "Fertig – technische Details"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 13
+                        font.pixelSize: Math.round(13 * Theme.fontScale)
                         color: Theme.textPrimary
                         Layout.fillWidth: true
                         elide: Text.ElideRight
@@ -1404,7 +1515,7 @@ ColumnLayout {
                             readOnly: true
                             wrapMode: TextEdit.Wrap
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             selectByMouse: true
                             background: null
                             color: Theme.textSecondary
@@ -1419,6 +1530,43 @@ ColumnLayout {
 
     // ------------------------------------------------------------ Dialoge
     GlassDialog {
+        id: installConfirmDialog
+        title: "Updates installieren"
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Text {
+                text: root.totalSelected() + " ausgewählte Updates" + (root.sumSelectedSize() > 0 ? " · ca. " + root.fmtBytes(root.sumSelectedSize()) : "") + " werden installiert."
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(13 * Theme.fontScale)
+                color: Theme.textPrimary
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            Text {
+                text: "Systempakete fragen einmalig nach deinem Passwort. Nicht ausgewählte Updates bleiben unverändert."
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(12 * Theme.fontScale)
+                color: Theme.textSecondary
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            PillButton { text: "Abbrechen"; onClicked: installConfirmDialog.reject() }
+            PrimaryButton {
+                text: "Jetzt installieren"
+                onClicked: {
+                    installConfirmDialog.accept()
+                    root.install()
+                }
+            }
+        }
+    }
+
+    GlassDialog {
         id: restartConfirm
         title: "Jetzt neu starten?"
         ColumnLayout {
@@ -1427,7 +1575,7 @@ ColumnLayout {
             Text {
                 text: "Der Computer startet jetzt neu. Alle offenen Programme werden geschlossen – speichere deine Arbeit zuerst."
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * Theme.fontScale)
                 color: Theme.textPrimary
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -1475,7 +1623,7 @@ ColumnLayout {
                                 Text {
                                     text: modelData.title + (modelData.count ? " (" + modelData.count + ")" : "")
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: Math.round(13 * Theme.fontScale)
                                     color: Theme.textPrimary
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -1484,7 +1632,7 @@ ColumnLayout {
                                     visible: !!(modelData.detail && modelData.detail.length > 0)
                                     text: modelData.detail
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 11
+                                    font.pixelSize: Math.round(11 * Theme.fontScale)
                                     color: Theme.textSecondary
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -1493,7 +1641,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.date || ""
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                             }
                         }
@@ -1502,7 +1650,7 @@ ColumnLayout {
                         visible: root.historyEntries.length === 0
                         text: "Der Verlauf wird geladen … oder es wurde noch nichts installiert."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }

@@ -23,7 +23,7 @@ Controls.Menu {
         contentItem: Text {
             text: itemDelegate.text
             font.family: Theme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: Math.round(13 * Theme.fontScale)
             color: itemDelegate.highlighted ? "#FFFFFF" : Theme.text
             verticalAlignment: Text.AlignVCenter
             leftPadding: 10

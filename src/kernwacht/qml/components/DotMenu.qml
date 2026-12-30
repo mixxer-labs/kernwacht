@@ -22,7 +22,7 @@ Item {
     Text {
         anchors.centerIn: parent
         text: "•••"
-        font.pixelSize: 13
+        font.pixelSize: Math.round(13 * Theme.fontScale)
         font.letterSpacing: 1
         color: Theme.subtext
     }

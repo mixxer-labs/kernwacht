@@ -1,5 +1,42 @@
 # Änderungsprotokoll
 
+## Unreleased
+
+Noch keine Änderungen.
+
+## 3.0.0 – 2026-12-30
+
+Universal für alle Linux-Distributionen, mit App-Autoupdate in der App
+selbst – schlanker, schneller und deutlich zugänglicher.
+
+- Kernwacht aktualisiert sich jetzt selbst: Die App prüft (standardmäßig
+  automatisch, gedrosselt auf einmal pro Tag) die offiziellen Releases auf
+  GitHub, lädt die neue Version nur nach deinem Klick, prüft die SHA-256-
+  Prüfsumme, sichert die aktuelle Installation und startet danach neu.
+  Schlägt ein Schritt fehl, bleibt die alte Installation unverändert.
+  Der Hintergrund-Check meldet neue Kernwacht-Versionen per Benachrichtigung.
+- Für alle Linux-Distributionen gebaut: Der Name der erkannten Distribution
+  erscheint in der Oberfläche statt eines festen „Fedora“. Systempaket-
+  Prüfung, Installation und Entfernen laufen über apt, pacman und zypper
+  ebenso wie über DNF5; die Store-Suche nutzt die Paketquellen des Systems
+  (apt/pacman/zypper/DNF). Passwortfreie Updates funktionieren mit der
+  passenden Gruppe (`wheel` oder `sudo`) und prüfen, ob die System-Richtlinie
+  überhaupt installiert ist.
+- Zugänglicher: Textgröße Standard/Groß/Extra groß, vollständige Tastatur-
+  bedienung aller Schalter, Kontrollkästchen, Buttons und Bereiche
+  (Fokus-Ring, Leertaste aktiviert), bessere Kontraste im Hellmodus und eine
+  kompakte Seitenleiste auf schmalen Fenstern. Ansichten bleiben beim Wechseln
+  erhalten, statt neu zu laden.
+- Ehrlicher und klarer: Teilfehler (z. B. nur Flatpak offline) zeigen die
+  gefundenen Updates trotzdem; fehlendes Flatpak ist kein Fehler. Die
+  Info-Ansicht sagt offen, ob die System-Richtlinie fehlt oder der
+  System-Helfer veraltet ist, und kopiert auf Wunsch einen kompakten
+  Diagnosebericht. Lösch-Schritte melden Fehler statt still zu scheinen.
+- Schneller: Der Hintergrund-Check liest frische Paket-Metadaten, die
+  Fenster-Grafiken zeichnen bei Größenänderung gebündelt neu, App-Icons
+  werden zwischengespeichert. Neustart-Hinweis erscheint auf allen
+  Distributionen (Debian/Ubuntu über /run/reboot-required).
+
 ## 2.2.0 – 2026-12-16
 
 Eigenständige Apps werden erkannt und die Update-Prüfung wird deutlich

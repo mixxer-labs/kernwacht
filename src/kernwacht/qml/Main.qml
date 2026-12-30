@@ -10,8 +10,8 @@ Controls.ApplicationWindow {
     id: win
     width: 1180
     height: 780
-    minimumWidth: 920
-    minimumHeight: 640
+    minimumWidth: 760
+    minimumHeight: 560
     visible: true
     title: "Kernwacht"
     color: Theme.bg
@@ -25,6 +25,26 @@ Controls.ApplicationWindow {
     property string toastText: ""
     property bool toastError: false
     property bool toastVisible: false
+    // Kompakte Sidebar bei schmalem Fenster (nur Icons, Badge bleibt sichtbar)
+    readonly property bool compactSidebar: width < 1000
+    // Loader-Keepalive: Ansichten einmal laden und behalten (Auswahl/Scroll/Suche bleiben)
+    property bool loadedUpdates: true
+    property bool loadedApps: false
+    property bool loadedActivity: false
+    property bool loadedSettings: false
+
+    onCurrentIndexChanged: {
+        if (currentIndex === 0) loadedUpdates = true
+        else if (currentIndex === 1) loadedApps = true
+        else if (currentIndex === 2) loadedActivity = true
+        else if (currentIndex === 3) loadedSettings = true
+    }
+
+    function applyTextSize() {
+        if (!backend) return
+        var ts = backend.settings.value("text_size") || "standard"
+        Theme.fontScale = ts === "extra" ? 1.3 : (ts === "large" ? 1.15 : 1.0)
+    }
 
     function showToast(msg, isError) {
         if (!msg) return
@@ -36,7 +56,8 @@ Controls.ApplicationWindow {
 
     Timer {
         id: toastTimer
-        interval: 3400
+        // Längere Texte brauchen mehr Lesezeit (mind. 3,4s, max. 10s)
+        interval: Math.min(10000, Math.max(3400, 900 + 45 * win.toastText.length))
         onTriggered: win.toastVisible = false
     }
 
@@ -64,6 +85,7 @@ Controls.ApplicationWindow {
         Theme.mode = themeMode
         Theme.reduceTransparency = backend.settings.value("reduce_transparency") === true
         Theme.reduceMotion = reduceMotion
+        applyTextSize()
         // Die Erstprüfung startet in main.py (einstellbar, Standard: ein).
     }
 
@@ -85,6 +107,7 @@ Controls.ApplicationWindow {
             Theme.reduceTransparency = backend.settings.value("reduce_transparency") === true
             win.reduceMotion = backend.settings.value("reduce_motion") === true
             Theme.reduceMotion = win.reduceMotion
+            win.applyTextSize()
         }
     }
 
@@ -126,6 +149,7 @@ Controls.ApplicationWindow {
         }
 
         Canvas {
+            id: ambientCanvas
             anchors.fill: parent
             onPaint: {
                 var ctx = getContext("2d")
@@ -151,8 +175,15 @@ Controls.ApplicationWindow {
             Component.onCompleted: requestPaint()
             property bool watchedDark: Theme.dark
             onWatchedDarkChanged: requestPaint()
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
+            // Beim Größenändern nicht jeden Pixel neu malen — kurz entprellen
+            onWidthChanged: paintTimer.restart()
+            onHeightChanged: paintTimer.restart()
+        }
+
+        Timer {
+            id: paintTimer
+            interval: 120
+            onTriggered: ambientCanvas.requestPaint()
         }
     }
 
@@ -164,9 +195,9 @@ Controls.ApplicationWindow {
 
         // --- Schwebende Liquid-Glass-Sidebar ---
         GlassSurface {
-            Layout.preferredWidth: Theme.sidebarWidth
+            Layout.preferredWidth: win.compactSidebar ? 76 : Theme.sidebarWidth
             Layout.fillHeight: true
-            Layout.minimumWidth: 210
+            Layout.minimumWidth: win.compactSidebar ? 76 : 210
             radius: Theme.radiusSidebar
             backgroundItem: windowBg
             contentMargins: 12
@@ -200,19 +231,20 @@ Controls.ApplicationWindow {
                         }
                     }
                     ColumnLayout {
+                        visible: !win.compactSidebar
                         spacing: 1
                         Text {
                             text: "Kernwacht"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * Theme.fontScale)
                             font.weight: Font.Bold
                             color: Theme.textPrimary
                             elide: Text.ElideRight
                         }
                         Text {
-                            text: "Fedora · alles im Blick"
+                            text: (backend && backend.distroName ? backend.distroName : "Linux") + " · alles im Blick"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -287,11 +319,12 @@ Controls.ApplicationWindow {
                             Behavior on color { ColorAnimation { duration: Theme.animMs; easing.type: Theme.easingSpring } }
                         }
                         Text {
+                            visible: !win.compactSidebar
                             text: win.updateCount > 0
                                 ? (win.updateCount === 1 ? "1 Update verfügbar" : win.updateCount + " Updates verfügbar")
                                 : "Dein System ist aktuell"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                             Layout.fillWidth: true
@@ -309,27 +342,31 @@ Controls.ApplicationWindow {
             clip: true
 
             Loader {
-                active: win.currentIndex === 0
-                opacity: active ? 1 : 0
+                active: win.loadedUpdates
+                enabled: win.currentIndex === 0
+                opacity: win.currentIndex === 0 ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingFade } }
                 sourceComponent: UpdatesView { onToastRequested: (m, err) => win.showToast(m, err) }
             }
             Loader {
-                active: win.currentIndex === 1
-                opacity: active ? 1 : 0
+                active: win.loadedApps
+                enabled: win.currentIndex === 1
+                opacity: win.currentIndex === 1 ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingFade } }
                 sourceComponent: AppsView { onToastRequested: (m, err) => win.showToast(m, err) }
             }
             Loader {
                 id: actLoader
-                active: win.currentIndex === 2
-                opacity: active ? 1 : 0
+                active: win.loadedActivity
+                enabled: win.currentIndex === 2
+                opacity: win.currentIndex === 2 ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingFade } }
                 sourceComponent: ActivityView { onToastRequested: (m, err) => win.showToast(m, err) }
             }
             Loader {
-                active: win.currentIndex === 3
-                opacity: active ? 1 : 0
+                active: win.loadedSettings
+                enabled: win.currentIndex === 3
+                opacity: win.currentIndex === 3 ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingFade } }
                 sourceComponent: SettingsView { onToastRequested: (m, err) => win.showToast(m, err) }
             }
@@ -347,6 +384,16 @@ Controls.ApplicationWindow {
             implicitHeight: 42
             radius: Theme.radiusNavItem
             color: "transparent"
+            focus: true
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: modelData.label + ", Steuerung+" + (index + 1)
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    win.currentIndex = index
+                    event.accepted = true
+                }
+            }
             scale: navMa.pressed ? 0.975 : 1.0
             Behavior on scale {
                 SpringAnimation {
@@ -354,6 +401,16 @@ Controls.ApplicationWindow {
                     damping: Theme.springPressDamping
                     epsilon: Theme.springEpsilon
                 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Theme.radiusNavItem
+                color: "transparent"
+                border.color: Theme.accent
+                border.width: 2
+                visible: parent.activeFocus
             }
 
             RowLayout {
@@ -370,9 +427,10 @@ Controls.ApplicationWindow {
                     Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSpring } }
                 }
                 Text {
+                    visible: !win.compactSidebar
                     text: modelData.label
                     font.family: Theme.fontFamily
-                    font.pixelSize: 14
+                    font.pixelSize: Math.round(14 * Theme.fontScale)
                     font.weight: isCurrent ? Font.DemiBold : Font.Medium
                     color: isCurrent || navMa.containsMouse ? Theme.textPrimary : Theme.subtext
                     Layout.fillWidth: true
@@ -390,7 +448,7 @@ Controls.ApplicationWindow {
                         anchors.centerIn: parent
                         text: win.updateCount > 99 ? "99+" : String(win.updateCount)
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11
+                        font.pixelSize: Math.round(11 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: "#FFFFFF"
                     }
@@ -402,7 +460,10 @@ Controls.ApplicationWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: win.currentIndex = index
+                onClicked: {
+                    parent.forceActiveFocus()
+                    win.currentIndex = index
+                }
             }
         }
     }
@@ -415,6 +476,16 @@ Controls.ApplicationWindow {
             implicitHeight: 42
             radius: Theme.radiusNavItem
             color: "transparent"
+            focus: true
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "Einstellungen, Steuerung+4"
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    win.currentIndex = 3
+                    event.accepted = true
+                }
+            }
             scale: navMa2.pressed ? 0.975 : 1.0
             Behavior on scale {
                 SpringAnimation {
@@ -422,6 +493,16 @@ Controls.ApplicationWindow {
                     damping: Theme.springPressDamping
                     epsilon: Theme.springEpsilon
                 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Theme.radiusNavItem
+                color: "transparent"
+                border.color: Theme.accent
+                border.width: 2
+                visible: parent.activeFocus
             }
 
             RowLayout {
@@ -438,9 +519,10 @@ Controls.ApplicationWindow {
                     Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSpring } }
                 }
                 Text {
+                    visible: !win.compactSidebar
                     text: "Einstellungen"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 14
+                    font.pixelSize: Math.round(14 * Theme.fontScale)
                     font.weight: isCurrent ? Font.DemiBold : Font.Medium
                     color: isCurrent || navMa2.containsMouse ? Theme.textPrimary : Theme.subtext
                     Layout.fillWidth: true
@@ -454,7 +536,10 @@ Controls.ApplicationWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: win.currentIndex = 3
+                onClicked: {
+                    parent.forceActiveFocus()
+                    win.currentIndex = 3
+                }
             }
         }
     }
@@ -473,6 +558,8 @@ Controls.ApplicationWindow {
         elevated: true
         contentMargins: 10
         z: 99
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: win.toastText
 
         Behavior on opacity { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSpring } }
         Behavior on anchors.topMargin {
@@ -496,17 +583,17 @@ Controls.ApplicationWindow {
             Text {
                 text: win.toastError ? "!" : "✓"
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * Theme.fontScale)
                 font.weight: Font.Bold
                 color: win.toastError ? Theme.danger : Theme.ok
             }
             Text {
                 text: win.toastText
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * Theme.fontScale)
                 font.weight: Font.Medium
                 color: Theme.textPrimary
-                elide: Text.ElideRight
+                wrapMode: Text.WordWrap
                 Layout.maximumWidth: win ? Math.max(200, win.width - 160) : 400
             }
         }

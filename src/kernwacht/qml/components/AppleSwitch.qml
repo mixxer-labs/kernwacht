@@ -2,13 +2,34 @@ import QtQuick
 import Kernwacht
 
 // Apple-Style Pill-Switch mit gleitendem Knopf.
+// Zugänglich: per Tastatur fokussierbar (Tab + Leertaste/Enter), Fokus-Ring,
+// Screenreader-Name/-Rolle. Der Zustand wird NIE selbst gesetzt (sonst brechen
+// Eltern-Bindungen) — nur toggled(!checked) emittieren; die Eltern setzen checked.
 Item {
     id: root
     property bool checked: false
+    property string accessibleName: "Schalter"
     signal toggled(bool checked)
 
     implicitWidth: 40
     implicitHeight: 22
+    focus: true
+    activeFocusOnTab: enabled
+    Accessible.role: Accessible.Switch
+    Accessible.name: root.accessibleName
+    Accessible.checked: root.checked
+    Accessible.description: root.checked ? "Ein" : "Aus"
+
+    // Sichtbarer Fokus-Ring für Tastatur-Nutzer
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -4
+        radius: (height) / 2
+        color: "transparent"
+        border.color: Theme.accent
+        border.width: 2
+        visible: root.activeFocus
+    }
 
     Rectangle {
         id: track
@@ -38,13 +59,23 @@ Item {
 
     MouseArea {
         id: ma
-        anchors.fill: parent
+        // Großzügige Trefffläche (44x44) trotz kompakter Anzeige
+        width: Math.max(44, parent.width)
+        height: Math.max(44, parent.height)
+        anchors.centerIn: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        enabled: root.enabled
         onClicked: {
-            var next = !root.checked
-            root.checked = next
-            root.toggled(next)
+            root.forceActiveFocus()
+            root.toggled(!root.checked)
+        }
+    }
+
+    Keys.onPressed: (event) => {
+        if (root.enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            root.toggled(!root.checked)
+            event.accepted = true
         }
     }
 }

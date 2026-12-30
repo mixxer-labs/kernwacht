@@ -37,6 +37,9 @@ _DEFAULTS = {
     "refresh": "standard",            # eco | standard
     "reduce_transparency": False,
     "reduce_motion": False,           # Reduzierte Bewegung
+    "app_updates_enabled": True,      # Beim Start nach neuer Kernwacht-Version suchen
+    "text_size": "standard",          # standard | large | extra (Textgröße der Oberfläche)
+    "seen_welcome": False,            # Begrüßungs-Hinweis schon gesehen/abgeschaltet
 }
 
 

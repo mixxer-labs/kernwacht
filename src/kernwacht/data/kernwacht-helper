@@ -31,6 +31,24 @@ valid_ref() {
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\.[A-Za-z0-9._-]+)*(/[A-Za-z0-9._-]+)*$ && "$1" == *.* ]]
 }
 
+# Distro-Familie aus /etc/os-release (nur lesend, keine Source-Ausführung).
+# Gibt apt | pacman | zypper | dnf zurück; unbekannte Systeme fallen auf
+# dnf zurück (bisheriges Verhalten). Spiegelbildlich zu distro_family()
+# in backend/util.py und passwordless_group() in backend/privileged_helper.py.
+pm_family() {
+  local osr="/etc/os-release" id="" like=""
+  if [[ -r "$osr" ]]; then
+    id="$(sed -n 's/^ID=//p' "$osr" | head -n 1 | tr -d '"')"
+    like="$(sed -n 's/^ID_LIKE=//p' "$osr" | head -n 1 | tr -d '"')"
+  fi
+  case " $id $like " in
+    *debian*|*ubuntu*) echo apt ;;
+    *arch*) echo pacman ;;
+    *suse*|*opensuse*|*sled*|*sles*) echo zypper ;;
+    *) echo dnf ;;
+  esac
+}
+
 cmd="${1:-}"
 shift || true
 
@@ -48,7 +66,12 @@ case "$cmd" in
       valid_pkg "$a" || { echo "Ungültiger Paketname." >&2; exit 2; }
     done
     require_action manage
-    exec dnf5 install --assumeyes "$@"
+    case "$(pm_family)" in
+      apt) exec apt-get install -y "$@" ;;
+      pacman) exec pacman -S --noconfirm "$@" ;;
+      zypper) exec zypper install -y "$@" ;;
+      *) exec dnf5 install --assumeyes "$@" ;;
+    esac
     ;;
   dnf-remove)
     [[ $# -ge 1 ]] || usage
@@ -65,17 +88,37 @@ case "$cmd" in
       done
     done
     require_action manage
-    exec dnf5 remove --assumeyes "$@"
+    case "$(pm_family)" in
+      apt) exec apt-get remove -y "$@" ;;
+      pacman) exec pacman -Rns --noconfirm "$@" ;;
+      zypper) exec zypper remove -y "$@" ;;
+      *) exec dnf5 remove --assumeyes "$@" ;;
+    esac
     ;;
   dnf-autoremove)
     [[ $# -eq 0 ]] || usage
     require_action manage
-    exec dnf5 autoremove --assumeyes
+    case "$(pm_family)" in
+      apt) exec apt-get autoremove -y ;;
+      pacman)
+        orphans="$(pacman -Qdtq 2>/dev/null || true)"
+        [[ -n "$orphans" ]] || { echo "Keine verwaisten Pakete."; exit 0; }
+        read -r -a orphan_arr <<< "$orphans"
+        exec pacman -Rns --noconfirm "${orphan_arr[@]}"
+        ;;
+      zypper) exec zypper autoremove -y ;;
+      *) exec dnf5 autoremove --assumeyes ;;
+    esac
     ;;
   dnf-clean-packages)
     [[ $# -eq 0 ]] || usage
     require_action manage
-    exec dnf5 clean packages
+    case "$(pm_family)" in
+      apt) exec apt-get clean ;;
+      pacman) exec pacman -Sc --noconfirm ;;
+      zypper) exec zypper clean --all ;;
+      *) exec dnf5 clean packages ;;
+    esac
     ;;
   flatpak-upgrade-system)
     [[ $# -eq 0 ]] || usage
@@ -189,7 +232,7 @@ case "$cmd" in
     [[ $# -eq 2 ]] || usage
     mode="$1"; user="$2"
     [[ "$mode" == "enable" || "$mode" == "disable" ]] || { echo "Ungültiger Modus." >&2; exit 2; }
-    [[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "Ungültiger Benutzername." >&2; exit 2; }
+    [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9._@-]{0,63}$ ]] || { echo "Ungültiger Benutzername." >&2; exit 2; }
     require_action configure
     rule_file="/etc/polkit-1/rules.d/50-kernwacht-updates.rules"
     if [[ "$mode" == "disable" ]]; then
@@ -197,12 +240,16 @@ case "$cmd" in
       echo "Passwortfrei-Regel entfernt."
       exit 0
     fi
-    # Nur für echte wheel-Mitglieder schreiben.
+    # Nur für echte Mitglieder der Admin-Gruppe schreiben:
+    # Debian/Ubuntu = sudo, alle anderen Familien = wheel
+    # (exakt gespiegelt in passwordless_group() auf Python-Seite).
+    required_group="wheel"
+    [[ "$(pm_family)" == "apt" ]] && required_group="sudo"
     id -nG "$user" >/dev/null 2>&1 || { echo "Benutzer existiert nicht." >&2; exit 2; }
     groups_of="$(id -nG "$user")"
     case " $groups_of " in
-      *" wheel "*) ;;
-      *) echo "Benutzer ist nicht in der wheel-Gruppe." >&2; exit 2 ;;
+      *" $required_group "*) ;;
+      *) echo "Benutzer ist nicht in der erforderlichen Gruppe ($required_group)." >&2; exit 2 ;;
     esac
     mkdir -p "$(dirname "$rule_file")"
     tmp="$(mktemp "$(dirname "$rule_file")/.50-kernwacht-updates.tmp.XXXXXX")"
@@ -210,7 +257,7 @@ case "$cmd" in
     {
       echo "// Kernwacht: Updates ohne Passwortabfrage (nur für diesen Benutzer)"
       echo "polkit.addRule(function(action, subject) {"
-      printf '    if (action.id == "org.kernwacht.update" && subject.user == "%s" && subject.isInGroup("wheel")) {\n' "$user"
+      printf '    if (action.id == "org.kernwacht.update" && subject.user == "%s" && subject.isInGroup("%s")) {\n' "$user" "$required_group"
       echo "        return polkit.Result.YES;"
       echo "    }"
       echo "});"

@@ -27,9 +27,12 @@ from .backend.install_flow import InstallController
 from .backend.monitor import MonitorService
 from .backend.power import PowerService
 from .backend.privileged_helper import (PrivilegedRunner, current_username,
+                                        helper_drift as _helper_drift,
                                         passwordless_enabled as _pw_enabled)
+from .backend.self_update import AppUpdateService
 from .backend.settings import SettingsService
 from .backend.updater import UpdaterService
+from .backend.util import distro_family, distro_pretty_name
 
 
 def _polkit_policy_present() -> bool:
@@ -67,9 +70,14 @@ class Backend(QObject):
     power = Property("QObject*", lambda self: self._pow, constant=True)
     helper = Property("QObject*", lambda self: self._help, constant=True)
     installer = Property("QObject*", lambda self: self._inst, constant=True)
+    appUpdate = Property("QObject*", lambda self: self._appupd, constant=True)
+    distroName = Property(str, lambda self: getattr(self, "_distro_name", "Linux"),
+                          constant=True)
     insightsList = Property("QVariantList", lambda self: self._insights, notify=insightsChanged)
     reclaimableList = Property("QVariantList", lambda self: self._reclaimable, notify=insightsChanged)
     polkitInstalled = Property(bool, lambda self: _polkit_policy_present(), notify=polkitStateChanged)
+    # System-Helper veraltet? (weicht von der mitgelieferten Kopie ab)
+    helperDrift = Property(bool, lambda self: _helper_drift(), notify=polkitStateChanged)
     # Echter Systemzustand der Passwortfrei-Regel (kein lokales Flag)
     passwordlessEnabled = Property(bool, lambda self: _pw_enabled(), notify=passwordlessStateChanged)
     iconsReadyProp = Property(bool, lambda self: getattr(self, "_icons_ready", False), notify=iconsReadyChanged)
@@ -77,7 +85,9 @@ class Backend(QObject):
     iconRevision = Property(int, lambda self: getattr(self, "_icon_revision", 0),
                             notify=iconRevisionChanged)
     operationBusy = Property(bool, lambda self: bool(
-        self._inst.busy or self._upd.checking or self._help.running), notify=operationBusyChanged)
+        self._inst.busy or self._upd.checking or self._help.running
+        or (getattr(self, "_appupd", None) is not None
+            and self._appupd._info.get("installing"))), notify=operationBusyChanged)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -91,6 +101,11 @@ class Backend(QObject):
         self._pow = PowerService(self)
         self._help = PrivilegedRunner(self)
         self._inst = InstallController(self)
+        self._appupd = AppUpdateService(self)
+        try:
+            self._distro_name = distro_pretty_name() or "Linux"
+        except Exception:  # noqa: BLE001 – Anzeige darf nie abstürzen
+            self._distro_name = "Linux"
         self._insights: list = []
         self._reclaimable: list = []
         self._preview_task = None
@@ -103,6 +118,8 @@ class Backend(QObject):
         self._help.runningChanged.connect(lambda _r: self.operationBusyChanged.emit())
         self._inst.busyChanged.connect(lambda _b: self.operationBusyChanged.emit())
         self._upd.checkingChanged.connect(lambda _c: self.operationBusyChanged.emit())
+        self._appupd.infoChanged.connect(lambda: self.operationBusyChanged.emit())
+        self._appupd.restartRequested.connect(self._on_app_restart)
         # Icon-Index im Hintergrund aufbauen (niemals im UI-Thread durchsuchen)
         from .backend import icon_provider
         from .backend.util import AsyncTask
@@ -231,6 +248,70 @@ class Backend(QObject):
     @Slot(result=str)
     def appId(self) -> str:
         return APP_ID
+
+    @Slot()
+    def _on_app_restart(self) -> None:
+        """Nach erfolgreicher Selbst-Aktualisierung geordnet beenden.
+
+        Der neue Prozess wird vom Dienst abgekoppelt gestartet, sobald
+        diese Instanz beendet ist – kein doppeltes Fenster, keine Kollision.
+        """
+        QTimer.singleShot(250, QGuiApplication.quit)
+
+    @Slot(result=str)
+    def diagnosticsText(self) -> str:
+        """Kopierbarer Hilfe-Text für Support-Anfragen (keine privaten Daten)."""
+        lines: list[str] = []
+
+        def add(label: str, fn) -> None:
+            try:
+                val = fn()
+            except Exception:  # noqa: BLE001 – Diagnose darf nie abstürzen
+                val = ""
+            if val not in ("", None):
+                lines.append(f"{label}: {val}")
+
+        def _qt_version() -> str:
+            from PySide6.QtCore import qVersion
+            return qVersion()
+
+        def _last_check() -> str:
+            last = self._set.last_check()
+            ts = last.get("ts") if isinstance(last, dict) else 0
+            return time.strftime("%d.%m.%Y %H:%M", time.localtime(ts)) if ts else ""
+
+        def _pending() -> str:
+            res = getattr(self._upd, "lastResult", None)
+            return str(res.get("total", 0)) if isinstance(res, dict) else "unbekannt"
+
+        add("Kernwacht", lambda: __version__)
+        add("Python", lambda: sys.version.split()[0])
+        add("Qt", _qt_version)
+        add("Linux-Distribution", lambda: self._distro_name)
+        add("Paketfamilie", lambda: distro_family())
+        add("Installationsart", lambda: self._appupd._info.get("mode", ""))
+        add("Modulpfad", lambda: str(Path(__file__).resolve()))
+        add("Polkit-Richtlinie installiert",
+            lambda: "ja" if _polkit_policy_present() else "nein")
+        add("Helper verfügbar",
+            lambda: "ja" if self._help.helperAvailable() else "nein")
+        add("System-Helper veraltet",
+            lambda: "ja – sudo-Neuinstallation nötig (siehe install.sh)" if _helper_drift() else "nein")
+        add("Hintergrund-Prüfung aktiv",
+            lambda: "ja" if self._set.timer_active() else "nein")
+        add("Letzte Update-Prüfung", _last_check)
+        add("Ausstehende Updates", _pending)
+        add("App-Aktualisierung", lambda: self._appupd._info.get("state", ""))
+        return "\n".join(lines)
+
+    @Slot(result=bool)
+    def copyDiagnostics(self) -> bool:
+        """Kopiert den Diagnose-Text in die Zwischenablage."""
+        try:
+            QGuiApplication.clipboard().setText(self.diagnosticsText())
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     # --- QML-Helfer --------------------------------------------------------
     @Slot(result="QVariantList")
@@ -452,6 +533,9 @@ def main() -> int:
         last = backend.settings.last_check()
         age_h = (time.time() - last.get("ts", 0)) / 3600 if last else 999
         backend.updates.check_async(age_h > 4)
+    # Eigene neue Kernwacht-Version suchen (gedrosselt, Installation nur per Klick)
+    if backend.settings.get("app_updates_enabled", True) is not False:
+        backend.appUpdate.check_async(False)
     app.aboutToQuit.connect(backend.shutdown)
 
     return app.exec()

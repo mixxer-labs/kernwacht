@@ -16,13 +16,14 @@ ausschließlich für die Update-Aktion.
 from __future__ import annotations
 
 import getpass
+import hashlib
 import pwd
 import re
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, Property, Signal, Slot
 
-from .util import HOME, valid_flatpak_ref, valid_pkg_name
+from .util import HOME, distro_family, valid_flatpak_ref, valid_pkg_name
 
 # Pfade zum Helper (Systempfad hat Vorrang, dann Benutzer-Installation, dann Repo)
 _HELPER_DIRS = [
@@ -46,7 +47,11 @@ STARTER_FOR_ACTION = {
 }
 
 POLKIT_RULE_PATH = Path("/etc/polkit-1/rules.d/50-kernwacht-updates.rules")
-_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+POLKIT_POLICY_PATH = Path("/usr/share/polkit-1/actions/org.kernwacht.policy")
+# Erlaubt auch SSSD-/Domain-Benutzer (name@domain) und Punkte. Bewusst KEINE
+# Quotes, Backslashes, Leerzeichen oder Shell-Zeichen: der Name landet in
+# einer JS-Polkit-Regel und in einem Bash-Regex – beides muss sicher bleiben.
+_USERNAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9._@-]{0,63}$")
 _FWUPD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -61,15 +66,26 @@ def current_username() -> str:
         return getpass.getuser()
 
 
-def passwordless_rule_content(username: str) -> str | None:
+def passwordless_group() -> str:
+    """Gruppe, deren Mitglieder Updates passwortfrei erhalten.
+
+    Debian/Ubuntu nutzen `sudo`, Fedora/RHEL/Arch/openSUSE `wheel`.
+    Spiegelt exakt die Erkennung im Bash-Helper (`pm_family` dort)."""
+    return "sudo" if distro_family() == "apt" else "wheel"
+
+
+def passwordless_rule_content(username: str, group: str | None = None) -> str | None:
     """Erzeugt den exakten Inhalt der Passwortfrei-Regel – oder None bei ungültigem Namen."""
     if not valid_username(username):
+        return None
+    grp = group or passwordless_group()
+    if grp not in ("wheel", "sudo"):
         return None
     return (
         "// Kernwacht: Updates ohne Passwortabfrage (nur für diesen Benutzer)\n"
         "polkit.addRule(function(action, subject) {\n"
         f'    if (action.id == "org.kernwacht.update" && subject.user == "{username}" '
-        '&& subject.isInGroup("wheel")) {\n'
+        f'&& subject.isInGroup("{grp}")) {{\n'
         "        return polkit.Result.YES;\n"
         "    }\n"
         "});\n"
@@ -88,10 +104,52 @@ def passwordless_enabled(username: str | None = None) -> bool:
         expected = passwordless_rule_content(user)
         if expected is None:
             return False
+        # Ohne installierte Polkit-Richtlinie (org.kernwacht.*) kann die
+        # Regel gar nicht greifen – dann ehrlich „aus“ melden, statt einen
+        # Systemzustand vorzutäuschen, den es nicht gibt.
+        try:
+            if not POLKIT_POLICY_PATH.is_file():
+                return False
+        except OSError:
+            return False
         try:
             return POLKIT_RULE_PATH.read_text(encoding="utf-8") == expected
         except OSError:
             return False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def helper_drift() -> bool:
+    """True, wenn der systemweit installierte Helper vom Benutzer-Stand abweicht.
+
+    Der System-Helper (/usr/libexec/kernwacht-helper) wird einmalig per sudo
+    aus install.sh kopiert und danach NIE automatisch aktualisiert. Weicht
+    er von der mitgelieferten Benutzer-Kopie ab, läuft die App mit veralteten
+    Regeln – das muss die UI sagen können (mit sudo-Reinstallations-Hinweis).
+    Ohne System-Helper gibt es keinen Drift (Helper läuft dann aus der
+    Benutzer-Installation bzw. dem Repo). Darf niemals werfen."""
+    try:
+        system_helper = None
+        for cand in (Path("/usr/libexec/kernwacht-helper"),
+                     Path("/usr/local/libexec/kernwacht-helper")):
+            if cand.is_file():
+                system_helper = cand
+                break
+        if system_helper is None:
+            return False
+        user_helper = Path.home() / ".local" / "share" / "kernwacht" / "kernwacht-helper"
+        if not user_helper.is_file():
+            return False
+        return _sha256_file(system_helper) != _sha256_file(user_helper)
     except Exception:  # noqa: BLE001
         return False
 

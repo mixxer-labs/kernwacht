@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qt-Laufzeitbibliotheken (Headless)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 \
+            breeze-icon-theme adwaita-icon-theme hicolor-icon-theme gnome-icon-theme
+      - name: Python-Pakete
+        run: pip install --quiet pytest PySide6-Essentials
+      - name: Shell-Skripte prüfen
+        run: |
+          bash -n src/kernwacht/data/kernwacht-helper
+          bash -n src/kernwacht/data/kernwacht-helper-update
+          bash -n src/kernwacht/data/kernwacht-helper-manage
+          bash -n src/kernwacht/data/kernwacht-helper-configure
+          bash -n install.sh
+          bash -n uninstall.sh
+      - name: Tests ausführen
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QQC2_STYLE: Basic
+          QT_QUICK_CONTROLS_STYLE: Basic
+        run: PYTHONPATH=src python -m pytest tests/ -q
+
+  release:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version gegen Tag und CHANGELOG prüfen
+        run: |
+          VER="$(python3 -c "import ast,pathlib; t=ast.parse(pathlib.Path('src/kernwacht/__init__.py').read_text()); print([n.value.value for n in ast.walk(t) if isinstance(n, ast.Assign) and any(getattr(x,'id','')=='__version__' for x in n.targets)][0])")"
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$VER" != "$TAG" ]; then echo "Tag $TAG != __version__ $VER"; exit 1; fi
+          grep -q "^## $VER " CHANGELOG.md || { echo "CHANGELOG-Abschnitt für $VER fehlt"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_ENV"
+      - name: Release-Archiv bauen
+        run: |
+          git archive --format=tar.gz --prefix="kernwacht-$VER/" -o "kernwacht-$VER.tar.gz" HEAD
+          sha256sum "kernwacht-$VER.tar.gz" > SHA256SUMS
+          tar -tzf "kernwacht-$VER.tar.gz" | grep -qx "kernwacht-$VER/install.sh"
+          tar -tzf "kernwacht-$VER.tar.gz" | grep -qx "kernwacht-$VER/src/kernwacht/main.py"
+          tar -tzf "kernwacht-$VER.tar.gz" | grep -qx "kernwacht-$VER/src/kernwacht/__init__.py"
+          tar -tzf "kernwacht-$VER.tar.gz" | grep -qx "kernwacht-$VER/src/kernwacht/qml/Main.qml"
+          tar -tzf "kernwacht-$VER.tar.gz" | grep -qx "kernwacht-$VER/src/kernwacht/data/kernwacht-helper"
+      - name: Release-Notizen aus CHANGELOG extrahieren
+        run: |
+          awk -v v="$VER" '$0 ~ "^## " v " " {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: GitHub-Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Kernwacht $VER" \
+            --notes-file notes.md \
+            "kernwacht-$VER.tar.gz" SHA256SUMS

@@ -3,14 +3,32 @@ import QtQuick.Layouts
 import Kernwacht
 
 // Apple-Style abgerundete Checkbox mit weichem Häkchen und Druck-Animation.
+// Zugänglich: Tastatur (Tab + Leertaste/Enter), Fokus-Ring, Screenreader.
+// Zustand nie selbst setzen — nur toggled(!checked) emittieren.
 Item {
     id: root
     property bool checked: false
     property string text: ""
+    property string accessibleName: ""
     signal toggled(bool checked)
 
     implicitWidth: row.implicitWidth
     implicitHeight: Math.max(22, row.implicitHeight)
+    focus: true
+    activeFocusOnTab: enabled
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : (root.text.length > 0 ? root.text : "Auswahl")
+    Accessible.checked: root.checked
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: 10
+        color: "transparent"
+        border.color: Theme.accent
+        border.width: 2
+        visible: root.activeFocus
+    }
 
     RowLayout {
         id: row
@@ -59,7 +77,7 @@ Item {
             visible: root.text.length > 0
             text: root.text
             font.family: Theme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: Math.round(13 * Theme.fontScale)
             color: Theme.text
         }
     }
@@ -67,12 +85,22 @@ Item {
     MouseArea {
         id: ma
         anchors.fill: parent
+        // Mindestens 44px hohe Trefffläche
+        height: Math.max(44, parent.height)
+        anchors.verticalCenter: parent.verticalCenter
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        enabled: root.enabled
         onClicked: {
-            var next = !root.checked
-            root.checked = next
-            root.toggled(next)
+            root.forceActiveFocus()
+            root.toggled(!root.checked)
+        }
+    }
+
+    Keys.onPressed: (event) => {
+        if (root.enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            root.toggled(!root.checked)
+            event.accepted = true
         }
     }
 }

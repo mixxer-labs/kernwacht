@@ -13,6 +13,9 @@ QtObject {
     property string mode: "dark"
     property bool reduceTransparency: false
     property bool reduceMotion: false
+    // Textskalierung der Oberfläche: 1.0 = Standard, 1.15 = Groß, 1.3 = Extra groß.
+    // (Einstellung „Textgröße" in den Einstellungen setzt diesen Wert.)
+    property real fontScale: 1.0
 
     readonly property bool dark: mode === "dark"
         || (mode === "system" && Qt.styleHints.colorScheme === Qt.Dark)
@@ -47,13 +50,15 @@ QtObject {
     // ==================================================================
     // Akzente
     // ==================================================================
-    readonly property color accent: "#0A84FF"
-    readonly property color accentHover: "#2A96FF"
+    // Hellmodus-Werte dunkler gewählt, damit Weiß-Text und Status-Texte
+    // auf hellem Grund WCAG-AA erreichen (die dunklen Werte wären zu hell).
+    readonly property color accent: dark ? "#0A84FF" : "#0067D6"
+    readonly property color accentHover: dark ? "#2A96FF" : "#0057B8"
     readonly property color accentText: "#FFFFFF"
-    readonly property color ok: "#32D74B"
-    readonly property color warn: "#FFD60A"
-    readonly property color danger: "#FF453A"
-    readonly property color teal: "#64D2FF"
+    readonly property color ok: dark ? "#32D74B" : "#137333"
+    readonly property color warn: dark ? "#FFD60A" : "#7A5C00"
+    readonly property color danger: dark ? "#FF453A" : "#C81E1E"
+    readonly property color teal: dark ? "#64D2FF" : "#006A8A"
     readonly property color indigo: "#7D7AFF"
     readonly property color ambientBlue: Qt.rgba(56, 120, 255, 0.20)
     readonly property color ambientIndigo: Qt.rgba(99, 82, 255, 0.16)
@@ -141,5 +146,5 @@ QtObject {
     // ==================================================================
     readonly property string fontFamily: "'Plus Jakarta Sans', 'Inter', 'Noto Sans', sans-serif"
     readonly property string monoFamily: "'JetBrains Mono', monospace"
-    readonly property real monoSize: 11.5
+    readonly property real monoSize: 11.5 * fontScale
 }

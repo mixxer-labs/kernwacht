@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Kernwacht
 
 // Dezente Pill (Filter, Toggle, Segment) – selected-Zustand mit Akzent.
+// Zugänglich: Tastatur (Tab + Leertaste/Enter), Fokus-Ring, Screenreader-Name.
 Item {
     id: root
     property string text: ""
@@ -12,9 +13,24 @@ Item {
     signal clicked()
 
     implicitWidth: contentRow.implicitWidth + 28
-    implicitHeight: 30
+    implicitHeight: 36
     scale: ma.pressed && root.enabled ? 0.96 : 1.0
     Behavior on scale { SpringAnimation { spring: Theme.springPress; damping: Theme.springPressDamping; epsilon: Theme.springEpsilon } }
+    focus: true
+    activeFocusOnTab: root.enabled
+    Accessible.role: Accessible.Button
+    Accessible.name: root.text
+    Accessible.checked: root.selected
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: height / 2
+        color: "transparent"
+        border.color: Theme.accent
+        border.width: 2
+        visible: root.activeFocus
+    }
 
     Rectangle {
         id: bgRect
@@ -46,7 +62,7 @@ Item {
             id: label
             text: root.text
             font.family: Theme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: Math.round(13 * Theme.fontScale)
             color: root.selected ? Theme.accentText
                  : root.enabled ? Theme.text : Theme.subtext
         }
@@ -58,6 +74,16 @@ Item {
         hoverEnabled: true
         enabled: root.enabled
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.clicked()
+        onClicked: {
+            root.forceActiveFocus()
+            root.clicked()
+        }
+    }
+
+    Keys.onPressed: (event) => {
+        if (root.enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            root.clicked()
+            event.accepted = true
+        }
     }
 }

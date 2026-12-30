@@ -2,7 +2,9 @@ import QtQuick
 import Kernwacht
 
 // Segmented Control mit federnd gleitender Linse (macOS-Stil).
-// model: Array aus Strings oder {label}. currentIndex ist bindbar.
+// model: Array aus Strings oder {label}. currentIndex ist bindbar von außen —
+// hier wird er NIE selbst gesetzt (sonst brechen Eltern-Bindungen), nur
+// selected(index) emittiert. Jedes Segment ist per Tastatur erreichbar.
 Item {
     id: root
     property var model: []
@@ -10,7 +12,7 @@ Item {
     signal selected(int index)
 
     implicitWidth: segRow.implicitWidth + 8
-    implicitHeight: 34
+    implicitHeight: 40
 
     readonly property int _count: root.model ? root.model.length : 0
 
@@ -24,8 +26,8 @@ Item {
 
     Rectangle {
         id: lens
-        height: 28
-        radius: 14
+        height: 34
+        radius: 17
         y: 3
         width: segRow.width > 0 && root._count > 0 ? segRow.width / root._count : 0
         x: 4 + (root._count > 0 ? root.currentIndex * width : 0)
@@ -58,14 +60,30 @@ Item {
                 required property var modelData
                 required property int index
                 implicitWidth: segLabel.implicitWidth + 28
-                implicitHeight: 28
+                implicitHeight: 34
+                focus: true
+                activeFocusOnTab: root.enabled
+                readonly property string segText: typeof modelData === "string" ? modelData : (modelData.label || "")
+                Accessible.role: Accessible.Button
+                Accessible.name: segText
+                Accessible.checked: root.currentIndex === index
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -2
+                    radius: 16
+                    color: "transparent"
+                    border.color: Theme.accent
+                    border.width: 2
+                    visible: parent.activeFocus
+                }
 
                 Text {
                     id: segLabel
                     anchors.centerIn: parent
-                    text: typeof modelData === "string" ? modelData : (modelData.label || "")
+                    text: parent.segText
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     font.weight: root.currentIndex === index ? Font.DemiBold : Font.Medium
                     color: root.currentIndex === index ? Theme.textPrimary : Theme.textSecondary
                     Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSpring } }
@@ -73,9 +91,16 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
+                    enabled: root.enabled
                     onClicked: {
-                        root.currentIndex = index
+                        parent.forceActiveFocus()
                         root.selected(index)
+                    }
+                }
+                Keys.onPressed: (event) => {
+                    if (root.enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                        root.selected(index)
+                        event.accepted = true
                     }
                 }
             }

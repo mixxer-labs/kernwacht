@@ -25,6 +25,9 @@ ColumnLayout {
     property var autostartEntries: []
     property var powerList: []
     property string powerCurrent: ""
+    property var appInfo: backend.appUpdate ? backend.appUpdate.info : ({})
+    property bool appAutoUpdate: backend.settings.value("app_updates_enabled") !== false
+    property string textSize: backend.settings.value("text_size") || "standard"
 
     function toArr(x) {
         if (!x) return []
@@ -92,6 +95,9 @@ ColumnLayout {
             root.notifications = backend.settings.value("notifications") !== false
             root.bgInterval = backend.settings.value("background_interval") || "daily"
             root.themeMode = backend.settings.value("theme") || "dark"
+            root.appAutoUpdate = backend.settings.value("app_updates_enabled") !== false
+            root.textSize = backend.settings.value("text_size") || "standard"
+            if (backend.appUpdate) root.appInfo = backend.appUpdate.info
         }
     }
 
@@ -154,6 +160,114 @@ ColumnLayout {
             width: parent.width
             spacing: 12
 
+            // ------------------------------------------------------------ App-Aktualisierung (Kernwacht selbst)
+            Card {
+                glass: true
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        text: "App-Aktualisierung"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        text: {
+                            var st = root.appInfo ? root.appInfo.state : "idle"
+                            if (st === "available") return "Kernwacht " + root.appInfo.latest + " ist verfügbar – du nutzt aktuell Version " + root.appInfo.current + "."
+                            if (st === "up_to_date") return "Kernwacht " + root.appInfo.current + " ist aktuell. Keine neue Version verfügbar."
+                            if (st === "checking") return "Die Suche nach einer neuen Kernwacht-Version läuft …"
+                            if (st === "installing") return "Kernwacht wird aktualisiert – die App startet danach neu …"
+                            if (st === "error") return "Die Suche war nicht erfolgreich. Bitte versuche es später erneut."
+                            return "Kernwacht hält sich selbst aktuell – geprüft, mit Prüfsumme verifiziert und erst nach deinem Klick installiert."
+                        }
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: Theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        visible: !!(root.appInfo && root.appInfo.message)
+                        text: root.appInfo ? root.appInfo.message : ""
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(11 * Theme.fontScale)
+                        color: Theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        visible: !!(root.appInfo && root.appInfo.mode && root.appInfo.mode !== "user")
+                        text: "Diese Installation läuft als Entwicklungs-/Repo-Version und aktualisiert sich nicht selbst. Aktualisiere sie mit \u201egit pull\u201c und \u201e./install.sh\u201c – oder öffne die Release-Seite."
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(11 * Theme.fontScale)
+                        color: Theme.warn
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        PillButton {
+                            text: "Nach neuer Version suchen"
+                            enabled: !(root.appInfo && (root.appInfo.checking || root.appInfo.installing))
+                            onClicked: backend.appUpdate.check_async(true)
+                        }
+                        PrimaryButton {
+                            visible: !!(root.appInfo && root.appInfo.state === "available" && root.appInfo.can_update)
+                            text: "Kernwacht " + root.appInfo.latest + " installieren & neu starten"
+                            busy: !!(root.appInfo && root.appInfo.installing)
+                            enabled: !backend.operationBusy || !!(root.appInfo && root.appInfo.installing)
+                            onClicked: backend.appUpdate.install_async()
+                        }
+                        PillButton {
+                            visible: !!(root.appInfo && root.appInfo.mode && root.appInfo.mode !== "user")
+                            text: "Release-Seite öffnen"
+                            onClicked: backend.appUpdate.open_release_page()
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                text: "Automatisch nach neuer Kernwacht-Version suchen"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
+                                color: Theme.textPrimary
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                text: "Beim Start wird nur geprüft, ob es eine neue Version gibt. Installiert wird ausschließlich nach deinem Klick – mit geprüfter Prüfsumme."
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
+                                color: Theme.textSecondary
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppleSwitch {
+                            accessibleName: "Automatisch nach neuer Kernwacht-Version suchen"
+                            checked: root.appAutoUpdate
+                            onToggled: (on) => {
+                                root.appAutoUpdate = on
+                                backend.settings.set("app_updates_enabled", on)
+                                if (on && backend.appUpdate) backend.appUpdate.check_async(false)
+                            }
+                        }
+                    }
+                }
+            }
+
             // ------------------------------------------------------------ Passwort & Sicherheit
             Card {
                 glass: true
@@ -165,14 +279,14 @@ ColumnLayout {
                     Text {
                         text: "Passwort & Sicherheit"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
                     Text {
                         text: "Normalerweise fragt Kernwacht beim Installieren einmal um dein Passwort und merkt sich die Freigabe für die Dauer dieses Vorgangs. Dein Passwort wird niemals gespeichert."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -187,15 +301,15 @@ ColumnLayout {
                             Text {
                                 text: "Updates ohne Passwortabfrage installieren"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 wrapMode: Text.WordWrap
                             }
                             Text {
-                                text: "Installiert System- und App-Updates per Klick ohne erneute Passwortabfrage. Dein Passwort wird niemals gespeichert – die Freigabe erfolgt sicher über das Fedora-Rechtesystem (Polkit)."
+                                text: "Installiert System- und App-Updates per Klick ohne erneute Passwortabfrage. Dein Passwort wird niemals gespeichert – die Freigabe erfolgt sicher über das Rechtesystem deines Linux-Systems (Polkit)."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -204,7 +318,7 @@ ColumnLayout {
                                 text: root.passwordless ? "Aktiv ✓ Nur für Updates – alles andere fragt weiter nach dem Passwort."
                                     : "Aus – jede Installation fragt einmal um dein Passwort."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: root.passwordless ? Theme.ok : Theme.textSecondary
                             }
@@ -232,7 +346,7 @@ ColumnLayout {
                     Text {
                         text: "Automatische Updates"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
@@ -246,13 +360,13 @@ ColumnLayout {
                             Text {
                                 text: "Beim Start automatisch nach Updates suchen"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 color: Theme.textPrimary
                             }
                             Text {
                                 text: "Kernwacht prüft direkt nach dem Öffnen, ob Updates bereitliegen."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -273,7 +387,7 @@ ColumnLayout {
                         Text {
                             text: "Im Hintergrund prüfen:"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: Math.round(13 * Theme.fontScale)
                             color: Theme.textPrimary
                         }
                         Item { Layout.fillWidth: true }
@@ -291,7 +405,7 @@ ColumnLayout {
                     Text {
                         text: "Im Hintergrund läuft nur eine kurze, sofort beendete Prüfung. Installiert wird nie ohne deinen Klick."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11
+                        font.pixelSize: Math.round(11 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -306,13 +420,13 @@ ColumnLayout {
                             Text {
                                 text: "Benachrichtigungen"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 color: Theme.textPrimary
                             }
                             Text {
                                 text: "Eine kurze Meldung, wenn neue Updates bereitliegen."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -339,7 +453,7 @@ ColumnLayout {
                     Text {
                         text: "Darstellung & Bewegung"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
@@ -350,7 +464,7 @@ ColumnLayout {
                         Text {
                             text: "Design:"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: Math.round(13 * Theme.fontScale)
                             color: Theme.textPrimary
                         }
                         Item { Layout.fillWidth: true }
@@ -367,6 +481,28 @@ ColumnLayout {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: "Textgröße:"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(13 * Theme.fontScale)
+                            color: Theme.textPrimary
+                        }
+                        Item { Layout.fillWidth: true }
+                        SegmentedControl {
+                            model: ["Standard", "Groß", "Extra groß"]
+                            currentIndex: root.textSize === "extra" ? 2 : (root.textSize === "large" ? 1 : 0)
+                            onSelected: (i) => {
+                                var keys = ["standard", "large", "extra"]
+                                root.textSize = keys[i]
+                                backend.settings.set("text_size", keys[i])
+                                Theme.fontScale = i === 2 ? 1.3 : (i === 1 ? 1.15 : 1.0)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
                         spacing: 12
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -374,13 +510,13 @@ ColumnLayout {
                             Text {
                                 text: "Reduzierte Bewegung"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 color: Theme.textPrimary
                             }
                             Text {
                                 text: "Ersetzt federnde Animationen durch ruhige, kurze Übergänge."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -405,13 +541,13 @@ ColumnLayout {
                             Text {
                                 text: "Weniger Transparenz"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 color: Theme.textPrimary
                             }
                             Text {
                                 text: "Macht alle Glas-Flächen deckend – ruhigeres Bild, weniger Ablenkung."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -444,7 +580,7 @@ ColumnLayout {
                             Text {
                                 text: "Speicher aufräumen"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 16
+                                font.pixelSize: Math.round(16 * Theme.fontScale)
                                 font.weight: Font.DemiBold
                                 color: Theme.textPrimary
                             }
@@ -453,7 +589,7 @@ ColumnLayout {
                                     ? "Sicher freigebbar: " + root.fmtBytes(root.cleanTotal) + " – deine persönlichen Dateien bleiben immer geschützt."
                                     : "Entfernt sicher Zwischenspeicher und ungenutzte Reste. Persönliche Dateien bleiben immer geschützt."
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
@@ -477,7 +613,7 @@ ColumnLayout {
                         Text {
                             text: "Speichergrößen werden ermittelt …"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                         }
                     }
@@ -503,14 +639,14 @@ ColumnLayout {
                                     Layout.fillWidth: true
                                     text: modelData.name
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: Math.round(13 * Theme.fontScale)
                                     color: Theme.textPrimary
                                 }
                                 Text {
                                     Layout.fillWidth: true
                                     text: modelData.desc
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 11
+                                    font.pixelSize: Math.round(11 * Theme.fontScale)
                                     color: Theme.textSecondary
                                     wrapMode: Text.WordWrap
                                 }
@@ -518,7 +654,7 @@ ColumnLayout {
                             Text {
                                 text: root.fmtBytes(modelData.size)
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textSecondary
                                 horizontalAlignment: Text.AlignRight
@@ -538,14 +674,14 @@ ColumnLayout {
                     Text {
                         text: "Energieprofil"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
                     Text {
                         text: "Passt Rechenleistung und Stromverbrauch an – vom ruhigen Sparmodus bis zur vollen Leistung."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -565,6 +701,21 @@ ColumnLayout {
                                      : profMa.containsMouse ? Theme.surfaceHover : Theme.surfaceGrouped
                                 border.color: isSel ? Theme.accent : Theme.hairlineEffective
                                 border.width: 1
+                                focus: true
+                                activeFocusOnTab: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Energieprofil " + root.profLabel(modelData)
+                                Keys.onPressed: (event) => {
+                                    if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        if (backend.powerSet(modelData)) {
+                                            root.powerCurrent = modelData
+                                            root.toastRequested("Energieprofil: " + root.profLabel(modelData), false)
+                                        } else {
+                                            root.toastRequested("Energieprofil konnte nicht geändert werden", true)
+                                        }
+                                        event.accepted = true
+                                    }
+                                }
                                 scale: profMa.pressed ? 0.98 : 1.0
                                 Behavior on scale {
                                     SpringAnimation {
@@ -580,7 +731,7 @@ ColumnLayout {
                                     Text {
                                         text: root.profLabel(modelData)
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 13
+                                        font.pixelSize: Math.round(13 * Theme.fontScale)
                                         font.weight: isSel ? Font.DemiBold : Font.Medium
                                         color: isSel ? Theme.accent : Theme.textPrimary
                                     }
@@ -589,7 +740,7 @@ ColumnLayout {
                                             : modelData === "balanced" ? "Optimal für den Alltag"
                                             : "Maximale Leistung"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 11
+                                        font.pixelSize: Math.round(11 * Theme.fontScale)
                                         color: Theme.textSecondary
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
@@ -601,6 +752,7 @@ ColumnLayout {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
+                                        parent.forceActiveFocus()
                                         if (backend.powerSet(modelData)) {
                                             root.powerCurrent = modelData
                                             root.toastRequested("Energieprofil: " + root.profLabel(modelData), false)
@@ -627,7 +779,7 @@ ColumnLayout {
                         Text {
                             text: "Apps beim Systemstart"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * Theme.fontScale)
                             font.weight: Font.DemiBold
                             color: Theme.textPrimary
                         }
@@ -636,7 +788,7 @@ ColumnLayout {
                     Text {
                         text: "Weniger Autostart-Apps = schnellerer Start in den Tag. Du kannst jede App jederzeit wieder einschalten."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -658,7 +810,7 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 text: modelData.name
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
                             }
@@ -680,7 +832,7 @@ ColumnLayout {
                         visible: root.autostartEntries.length === 0
                         text: "Keine Autostart-Apps gefunden."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -695,31 +847,59 @@ ColumnLayout {
                     Text {
                         text: "Info"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 15
+                        font.pixelSize: Math.round(15 * Theme.fontScale)
                         font.weight: Font.Medium
                         color: Theme.textPrimary
                     }
                     Text {
                         text: "Kernwacht · Version " + backend.version()
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                     Text {
                         text: "Hintergrund-Prüfung: " + (root.bgInterval === "manual" ? "manuell" : (root.timerActive ? "aktiv" : "wird beim nächsten Start eingerichtet"))
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                     Text {
-                        text: backend.helper.helperAvailable()
-                            ? "System-Änderungen: bereit – du wirst nur bei Bedarf um dein Passwort gebeten."
-                            : "System-Änderungen: Helfer-Datei nicht gefunden – Updates installieren ist dann nicht möglich."
+                        visible: !!backend.helperDrift
+                        text: "Hinweis: Die installierte System-Hilfe weicht von der App-Version ab. Für saubere Updates bitte die System-Hilfe einmalig mit dem sudo-Befehl aus install.sh neu installieren."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        color: backend.helper.helperAvailable() ? Theme.textSecondary : Theme.warn
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: Theme.warn
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
+                    }
+                    Text {
+                        text: !backend.polkitInstalled
+                            ? "System-Richtlinie (Polkit) nicht installiert: Updates laufen mit Passwortabfrage. Für passwortfreie Updates einmalig den sudo-Befehl aus install.sh ausführen. Apps aktualisieren geht unabhängig davon."
+                            : (backend.helper.helperAvailable()
+                                ? "System-Änderungen: bereit – du wirst nur bei Bedarf um dein Passwort gebeten."
+                                : "System-Änderungen: Helfer-Datei nicht gefunden – Updates installieren ist dann nicht möglich.")
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: backend.polkitInstalled && backend.helper.helperAvailable() ? Theme.textSecondary : Theme.warn
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: "Tastatur: Strg+1…4 Bereiche wechseln · Tab bewegt den Fokus · Leertaste/Enter aktiviert."
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: Theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    PillButton {
+                        text: "Diagnose kopieren"
+                        onClicked: {
+                            if (backend.copyDiagnostics())
+                                root.toastRequested("Diagnose in die Zwischenablage kopiert", false)
+                            else
+                                root.toastRequested("Diagnose konnte nicht kopiert werden", true)
+                        }
                     }
                 }
             }

@@ -36,7 +36,11 @@ ANTIGRAVITY_ARCHIVE_RE = re.compile(
 )
 _ANTIGRAVITY_BUILD_RE = re.compile(r"^[0-9][0-9A-Za-z._-]{0,63}$")
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-_USER_AGENT = "Kernwacht/2.2 (update check)"
+try:
+    from .. import __version__ as _APP_VERSION
+except Exception:  # noqa: BLE001 – Fallback, wenn als Skript gestartet
+    _APP_VERSION = "0.0.0"
+_USER_AGENT = f"Kernwacht/{_APP_VERSION} (update check)"
 
 
 def valid_antigravity_build(build: str) -> bool:
@@ -477,10 +481,15 @@ def _safe_archive_member(dest: Path, member: tarfile.TarInfo) -> bool:
     return True
 
 
+def _binary_names(binary: str | tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """Ein Programmname oder mehrere Namen (neu: antigravity-app, alt: antigravity)."""
+    return (binary,) if isinstance(binary, str) else tuple(binary)
+
+
 def safe_extract_tar(archive: Path | str, dest: Path | str,
-                     binary: str = "antigravity",
+                     binary: str | tuple[str, ...] | list[str] = "antigravity",
                      marker: str = "resources/app.asar") -> Path:
-    """Entpackt ein Antigravity-Archiv geschützt und liefert den App-Innenordner."""
+    """Entpackt ein Archiv geschützt und liefert den App-Innenordner."""
     dest_path = Path(dest)
     dest_path.mkdir(parents=True, exist_ok=True)
     try:
@@ -503,10 +512,11 @@ def safe_extract_tar(archive: Path | str, dest: Path | str,
         raise ValueError(f"Das Archiv konnte nicht entpackt werden: {exc}") from exc
 
     candidates: list[Path] = []
-    if (dest_path / binary).is_file():
+    names = _binary_names(binary)
+    if any((dest_path / name).is_file() for name in names):
         candidates.append(dest_path)
     for entry in dest_path.iterdir():
-        if entry.is_dir() and (entry / binary).is_file():
+        if entry.is_dir() and any((entry / name).is_file() for name in names):
             candidates.append(entry)
     if len(candidates) != 1:
         raise ValueError("Das Antigravity-Programm wurde im Archiv nicht gefunden.")
@@ -525,7 +535,7 @@ def download_file(url: str, dest: Path | str, timeout: int = 120,
     dest_path = Path(dest)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={
-        "User-Agent": "Kernwacht/2.2 (app update)",
+        "User-Agent": f"Kernwacht/{_APP_VERSION} (app update)",
         "Accept-Encoding": "identity",
     })
     last_reported = -1
@@ -552,10 +562,12 @@ def download_file(url: str, dest: Path | str, timeout: int = 120,
     return dest_path
 
 
-def _install_tree(archive: Path | str, target_dir: Path | str, binary: str,
+def _install_tree(archive: Path | str, target_dir: Path | str,
+                  binary: str | tuple[str, ...] | list[str],
                   extra_file: tuple[str, str] | None = None) -> None:
     """Tauscht eine Electron-App sicher aus; bei Fehler wird zurückgerollt."""
-    if not valid_electron_binary_name(binary):
+    names = _binary_names(binary)
+    if not names or not all(valid_electron_binary_name(n) for n in names):
         raise ValueError("Ungültiger Programmname.")
     target = Path(target_dir)
     if not target.is_dir():
@@ -570,8 +582,8 @@ def _install_tree(archive: Path | str, target_dir: Path | str, binary: str,
     try:
         extract_dir = stage / "extract"
         extract_dir.mkdir()
-        app_root = safe_extract_tar(archive, extract_dir, binary=binary)
-        if not (app_root / binary).is_file():
+        app_root = safe_extract_tar(archive, extract_dir, binary=names)
+        if not any((app_root / name).is_file() for name in names):
             raise ValueError("Das Programm fehlt im Archiv.")
 
         backup_moved = True
@@ -585,12 +597,14 @@ def _install_tree(archive: Path | str, target_dir: Path | str, binary: str,
             moved_new.append(dest)
         if extra_file is not None:
             (target / extra_file[0]).write_text(extra_file[1], encoding="utf-8")
-        if not (target / binary).is_file():
+        if not any((target / name).is_file() for name in names):
             raise RuntimeError("Die neue Programmdatei fehlt nach dem Austausch.")
-        try:
-            os.chmod(target / binary, 0o755)
-        except OSError:
-            pass
+        for name in names:
+            if (target / name).is_file():
+                try:
+                    os.chmod(target / name, 0o755)
+                except OSError:
+                    pass
     except Exception:
         for path in moved_new:
             try:
@@ -613,6 +627,9 @@ def _install_tree(archive: Path | str, target_dir: Path | str, binary: str,
                     os.replace(entry, target / entry.name)
                 except OSError:
                     pass
+        else:
+            # Nichts wurde ausgetauscht: leeren Reserveordner nicht liegen lassen.
+            shutil.rmtree(old, ignore_errors=True)
         raise
     finally:
         shutil.rmtree(stage, ignore_errors=True)
@@ -625,8 +642,10 @@ def install_antigravity_archive(archive: Path | str, build: str,
     """Aktualisiert Google Antigravity (offizielles Archiv, mit Build-Datei)."""
     if not valid_antigravity_build(build):
         raise ValueError("Ungültiger Build-Name.")
-    _install_tree(archive, target_dir, "antigravity",
+    # Neue Pakete (ab 2.43.0) enthalten nur `antigravity-app`, alte `antigravity`.
+    _install_tree(archive, target_dir, ("antigravity-app", "antigravity"),
                   extra_file=(".installed_build", build + "\n"))
+    _ensure_antigravity_compat_symlink(Path(target_dir))
     _sync_antigravity_bin_link(Path(target_dir))
 
 
@@ -797,22 +816,48 @@ def install_appimage_zsync(zsync_path: str) -> None:
     print("AppImage-Aktualisierung fertig.", flush=True)
 
 
+def _antigravity_real_binary(target: Path) -> Path | None:
+    """Echtes Programm im Installationsordner (neuer Name hat Vorrang)."""
+    for name in ("antigravity-app", "antigravity"):
+        candidate = target / name
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    return None
+
+
+def _ensure_antigravity_compat_symlink(target: Path) -> None:
+    """Hält /opt/antigravity/antigravity als Verweis auf antigravity-app."""
+    real = _antigravity_real_binary(target)
+    if real is None or real.name != "antigravity-app":
+        return
+    link = target / "antigravity"
+    try:
+        if link.is_symlink() and os.readlink(link) == real.name:
+            return
+        if link.exists() or link.is_symlink():
+            return  # echtes Programm oder fremder Verweis: nicht anfassen
+        link.symlink_to(real.name)
+    except OSError:
+        pass
+
+
 def _sync_antigravity_bin_link(target: Path) -> None:
     """Hält ~/.local/bin/antigravity auf die offizielle Installation zeigen."""
     if os.path.normpath(str(target)) != ANTIGRAVITY_DIR:
         return
+    real = _antigravity_real_binary(target) or (target / "antigravity")
     try:
         bin_link = Path.home() / ".local" / "bin" / "antigravity"
         if not bin_link.parent.is_dir():
             return
-        wanted = (target / "antigravity").resolve()
+        wanted = real.resolve()
         if bin_link.is_symlink():
             if bin_link.resolve() == wanted:
                 return
             bin_link.unlink()
-            bin_link.symlink_to(target / "antigravity")
+            bin_link.symlink_to(real)
         elif not bin_link.exists():
-            bin_link.symlink_to(target / "antigravity")
+            bin_link.symlink_to(real)
     except OSError:
         pass
 

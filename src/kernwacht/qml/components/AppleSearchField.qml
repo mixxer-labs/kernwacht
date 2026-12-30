@@ -8,6 +8,8 @@ Rectangle {
     id: root
     property alias text: input.text
     property alias placeholderText: input.placeholderText
+    // Screenreader-Name für das Eingabefeld (von den Aufrufern gesetzt)
+    property string label: ""
     signal textEdited(string text)
 
     function forceInputFocus() { input.forceActiveFocus() }
@@ -48,12 +50,13 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             font.family: Theme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: Math.round(13 * Theme.fontScale)
             color: Theme.text
             placeholderTextColor: Theme.subtext
             verticalAlignment: TextInput.AlignVCenter
             background: null
             padding: 0
+            Accessible.name: root.label.length > 0 ? root.label : root.placeholderText
             onTextChanged: root.textEdited(text)
         }
 
@@ -64,12 +67,15 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: "×"
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.subtext
             }
             MouseArea {
                 id: clearMa
-                anchors.fill: parent
+                // Großzügigere Trefffläche als die sichtbaren 18px
+                width: Math.max(30, parent.width)
+                height: Math.max(30, parent.height)
+                anchors.centerIn: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: input.text = ""

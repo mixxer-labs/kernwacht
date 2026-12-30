@@ -68,7 +68,7 @@ Item {
             anchors.centerIn: parent
             text: root._initials
             font.family: Theme.fontFamily
-            font.pixelSize: Math.max(12, root.iconSize * 0.38)
+            font.pixelSize: Math.round(Math.max(12, root.iconSize * 0.38) * Theme.fontScale)
             font.weight: Font.DemiBold
             color: "#FFFFFF"
         }
@@ -80,7 +80,7 @@ Item {
         fillMode: Image.PreserveAspectFit
         sourceSize: Qt.size(96, 96)
         asynchronous: true
-        cache: false
+        cache: true
         // iconsReady/iconRevision halten das Bild aktuell, sobald der Index bereit ist
         source: backend && backend.iconsReady && root._iconRevision >= 0 && root.iconName.length > 0
             ? backend.iconUrlThemed(root.iconName, Theme.dark) : ""

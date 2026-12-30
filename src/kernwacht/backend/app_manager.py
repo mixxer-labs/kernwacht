@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
-from .util import (PROTECTED_PACKAGES, run, valid_pkg_name)
+from .util import (PROTECTED_PACKAGES, distro_family, run, valid_pkg_name)
 
 HOME = Path.home()
 DESKTOP_DIRS = [Path("/usr/share/applications"), Path("~/.local/share/applications").expanduser()]
@@ -105,9 +105,13 @@ def recommend_store_items(items: list[dict], query: str = "") -> list[dict]:
                 fmt_rank = 0
                 it["hint"] = "Offizielles natives Paket direkt vom Anbieter."
             else:
-                it["format_label"] = "Fedora (Nativ)"
+                if src == "Fedora":
+                    it["format_label"] = "Fedora (Nativ)"
+                    it["hint"] = "Natives Paket aus den offiziellen Fedora-Quellen."
+                else:
+                    it["format_label"] = "Nativ (Systempaket)"
+                    it["hint"] = "Natives Paket aus den offiziellen Quellen deines Systems."
                 fmt_rank = 0 if (prefer_native or is_cli_or_lib or not has_flathub) else 2
-                it["hint"] = "Natives Paket aus den offiziellen Fedora-Quellen."
 
         it["recommended"] = False
         it["recommend_reason"] = ""
@@ -120,13 +124,13 @@ def recommend_store_items(items: list[dict], query: str = "") -> list[dict]:
         best = out[0]
         best["recommended"] = True
         if best["source"] == "Flatpak" and best.get("remote") == "flathub":
-            best["recommend_reason"] = "Empfohlen für dein Fedora-System: Sauber isoliert, aktuell & inkl. Codecs (Flathub)."
+            best["recommend_reason"] = "Empfohlen für dein System: Sauber isoliert, aktuell & inkl. Codecs (Flathub)."
         elif "RPM Fusion" in best.get("format_label", ""):
-            best["recommend_reason"] = "Empfohlen für dein Fedora-System: Natives RPM-Fusion-Paket mit voller Systemintegration."
+            best["recommend_reason"] = "Empfohlen für dein System: Natives RPM-Fusion-Paket mit voller Systemintegration."
         elif "Hersteller" in best.get("format_label", ""):
-            best["recommend_reason"] = "Empfohlen für dein Fedora-System: Offizielle native Anbieter-Quelle."
+            best["recommend_reason"] = "Empfohlen für dein System: Offizielle native Anbieter-Quelle."
         else:
-            best["recommend_reason"] = "Empfohlen für dein Fedora-System: Direktes natives Fedora-Paket."
+            best["recommend_reason"] = "Empfohlen für dein System: Direktes natives Systempaket."
     return out
 
 
@@ -207,6 +211,124 @@ def parse_dnf_search(text: str, installed_pkgs: set[str] | None = None, query: s
         it["name"].lower(),
     ))
     return items
+
+
+def _dev_pkg_filtered(pkg: str, query: str) -> bool:
+    q_low = (query or "").strip().lower()
+    want_dev = any(w in q_low for w in ("devel", "debug", "doc", "lib"))
+    return (not want_dev
+            and pkg.endswith(("-devel", "-dev", "-debuginfo", "-debugsource",
+                              "-static", "-doc", "-docs")))
+
+
+def _sort_pkg_items(items: list[dict], query: str) -> list[dict]:
+    q_low = (query or "").strip().lower()
+    items.sort(key=lambda it: (
+        0 if it["name"].lower() == q_low else (1 if it["name"].lower().startswith(q_low) else 2),
+        len(it["name"]),
+        it["name"].lower(),
+    ))
+    return items
+
+
+def parse_apt_search(text: str, installed_pkgs: set[str] | None = None,
+                     query: str = "") -> list[dict]:
+    """Parst `apt-cache search --names-only <query>` (Zeilen: 'name - Beschreibung')."""
+    installed_pkgs = installed_pkgs or set()
+    items: list[dict] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        if " - " not in line:
+            continue
+        pkg, desc = line.split(" - ", 1)
+        pkg = pkg.strip()
+        if not pkg or pkg in seen or not valid_pkg_name(pkg):
+            continue
+        if _dev_pkg_filtered(pkg, query):
+            continue
+        seen.add(pkg)
+        items.append({
+            "id": pkg,
+            "app_id": pkg,
+            "name": pkg,
+            "desc": desc.strip(),
+            "version": "",
+            "source": "Systempakete",
+            "remote": "apt",
+            "installed": pkg in installed_pkgs,
+        })
+    return _sort_pkg_items(items, query)
+
+
+def parse_pacman_search(text: str, installed_pkgs: set[str] | None = None,
+                        query: str = "") -> list[dict]:
+    """Parst `pacman -Ss <query>` (Blöcke: 'repo/name version' + eingerückte Beschreibung)."""
+    installed_pkgs = installed_pkgs or set()
+    items: list[dict] = []
+    seen: set[str] = set()
+    current: dict | None = None
+    for line in text.splitlines():
+        if line.startswith((" ", "\t")):
+            if current is not None and not current["desc"]:
+                current["desc"] = line.strip()
+            continue
+        parts = line.strip().split()
+        if len(parts) < 2 or "/" not in parts[0]:
+            current = None
+            continue
+        repo, pkg = parts[0].split("/", 1)
+        pkg = pkg.strip()
+        ver = parts[1].strip() if len(parts) > 1 else ""
+        if not pkg or pkg in seen or not valid_pkg_name(pkg):
+            current = None
+            continue
+        if _dev_pkg_filtered(pkg, query):
+            current = None
+            continue
+        seen.add(pkg)
+        current = {
+            "id": pkg,
+            "app_id": pkg,
+            "name": pkg,
+            "desc": "",
+            "version": ver,
+            "source": "Systempakete",
+            "remote": repo.strip(),
+            "installed": pkg in installed_pkgs,
+        }
+        items.append(current)
+    return _sort_pkg_items(items, query)
+
+
+def parse_zypper_search(text: str, installed_pkgs: set[str] | None = None,
+                        query: str = "") -> list[dict]:
+    """Parst `zypper search <query>` (Tabellenzeilen 'S | Name | Summary | Type')."""
+    installed_pkgs = installed_pkgs or set()
+    items: list[dict] = []
+    seen: set[str] = set()
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        fields = [f.strip() for f in line.split("|")]
+        if len(fields) < 3 or fields[1] in ("Name", "") or set(fields[1]) <= set("-"):
+            continue
+        pkg = fields[1]
+        if pkg in seen or not valid_pkg_name(pkg):
+            continue
+        if _dev_pkg_filtered(pkg, query):
+            continue
+        seen.add(pkg)
+        items.append({
+            "id": pkg,
+            "app_id": pkg,
+            "name": pkg,
+            "desc": fields[2],
+            "version": "",
+            "source": "Systempakete",
+            "remote": "zypper",
+            "installed": pkg in installed_pkgs,
+        })
+    return _sort_pkg_items(items, query)
 
 
 def protected_hit(pkg: str) -> str | None:
@@ -339,7 +461,9 @@ class AppManagerService(QObject):
             return
         self._searching = False
         self.searchingChanged.emit(False)
-        self.searchDone.emit({"query": "", "items": []})
+        self.searchDone.emit({
+            "query": "", "items": [],
+            "error": "Die Store-Suche ist fehlgeschlagen. Bitte Internetverbindung prüfen und erneut suchen."})
 
     def search_store(self, query: str) -> dict:
         """Sucht passende Apps in Flathub/Flatpak und Fedora-Paketquellen."""
@@ -351,27 +475,76 @@ class AppManagerService(QObject):
         installed_rpm = set(self._pkg_sizes.keys())
 
         fp_items: list[dict] = []
+        fp_failed = False
         try:
             r = run(["flatpak", "search",
                      "--columns=application,name,description,version,remotes", q], timeout=25)
             if r.returncode == 0:
                 fp_items = parse_flatpak_search(r.stdout, installed_fp)[:15]
+            else:
+                fp_failed = True
         except Exception:  # noqa: BLE001
-            pass  # Bewusster Fallback: optionale Quelle ohne Ergebnis – Suche/Scan läuft mit den übrigen Quellen weiter
+            fp_failed = True
 
-        dnf_items: list[dict] = []
+        # Systempakete der passenden Distro-Familie (universell: dnf/apt/pacman/zypper)
+        pkg_items: list[dict] = []
+        pkg_failed = False
+        family = distro_family()
         try:
-            pattern = f"*{q}*"
-            r2 = run(["dnf5", "-C", "repoquery", "--available",
-                      "--qf", "%{name}\t%{summary}\t%{evr}\t%{reponame}\n", pattern], timeout=25)
-            if r2.returncode == 0:
-                dnf_items = parse_dnf_search(r2.stdout, installed_rpm, query=q)[:15]
+            if family == "apt":
+                installed_names = self._installed_pkg_names(
+                    ["dpkg-query", "-W", "-f=${Package}\n"])
+                r2 = run(["apt-cache", "search", "--names-only", q], timeout=25)
+                if r2.returncode == 0:
+                    pkg_items = parse_apt_search(r2.stdout, installed_names, query=q)[:15]
+                else:
+                    pkg_failed = True
+            elif family == "pacman":
+                installed_names = self._installed_pkg_names(["pacman", "-Qq"])
+                r2 = run(["pacman", "-Ss", q], timeout=25)
+                if r2.returncode == 0:
+                    pkg_items = parse_pacman_search(r2.stdout, installed_names, query=q)[:15]
+                else:
+                    pkg_failed = True
+            elif family == "zypper":
+                installed_names = self._installed_pkg_names(
+                    ["rpm", "-qa", "--qf", "%{NAME}\n"])
+                r2 = run(["zypper", "--non-interactive", "search", q], timeout=25)
+                if r2.returncode == 0:
+                    pkg_items = parse_zypper_search(r2.stdout, installed_names, query=q)[:15]
+                else:
+                    pkg_failed = True
+            elif family == "dnf":
+                pattern = f"*{q}*"
+                r2 = run(["dnf5", "-C", "repoquery", "--available",
+                          "--qf", "%{name}\t%{summary}\t%{evr}\t%{reponame}\n", pattern], timeout=25)
+                if r2.returncode == 0:
+                    pkg_items = parse_dnf_search(r2.stdout, installed_rpm, query=q)[:15]
+                else:
+                    pkg_failed = True
+            # unknown: nur Flatpak – kein Fehler, Systempaket-Quelle unbekannt
         except Exception:  # noqa: BLE001
-            pass  # Bewusster Fallback: optionale Quelle ohne Ergebnis – Suche/Scan läuft mit den übrigen Quellen weiter
+            pkg_failed = True
 
-        # Dynamisch nach bestem Format für dieses Fedora-System bewerten & sortieren
-        combined = recommend_store_items(fp_items + dnf_items, query=q)
-        return {"query": query, "items": combined[:25]}
+        # Dynamisch nach bestem Format für dieses System bewerten & sortieren
+        combined = recommend_store_items(fp_items + pkg_items, query=q)
+        result = {"query": query, "items": combined[:25]}
+        if not combined and (fp_failed or pkg_failed):
+            # Ehrlich Fehler melden statt eine leere Liste als „keine Treffer“ zu zeigen
+            result["error"] = ("Die Store-Suche ist fehlgeschlagen. Bitte Internetverbindung "
+                               "prüfen und erneut suchen.")
+        return result
+
+    @staticmethod
+    def _installed_pkg_names(cmd: list[str], timeout: int = 60) -> set[str]:
+        """Installierte Paketnamen per Familien-Kommando (best effort, leer bei Fehler)."""
+        try:
+            r = run(cmd, timeout=timeout)
+            if r.returncode == 0:
+                return {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
+        except Exception:  # noqa: BLE001
+            pass  # Bewusster Fallback: optionale Quelle ohne Ergebnis – Suche läuft mit übrigen Quellen
+        return set()
 
     # ------------------------------------------------------------- Scan ----
     @Slot()

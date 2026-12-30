@@ -37,6 +37,10 @@ from .standalone import (ANTIGRAVITY_DIR, desktop_info_for_dir,
                          valid_github_release_url, valid_llama_sha,
                          llama_lib_dir, valid_version_string,
                          valid_zsync_path, version_key)
+try:
+    from .. import __version__ as _APP_VERSION
+except Exception:  # noqa: BLE001
+    _APP_VERSION = "0.0.0"
 from .util import (LAST_CHECK_FILE, Property, QObject, Signal, Slot,
                    append_update_log, run, save_json, tool_binary,
                    distro_family, system_pm_label, translate_error,
@@ -690,6 +694,8 @@ class UpdaterService(QObject):
             errors.append("Die Werkzeuge (npm, Cargo, rustup) konnten nicht geprüft werden.")
         if "standalone" in failures:
             errors.append("Die eigenständigen Apps konnten nicht geprüft werden.")
+        if "firmware" in failures:
+            errors.append("Die Geräte-Firmware konnte nicht geprüft werden.")
         skipped.extend(tool_skipped)
         errors.extend(tool_errors)
         errors.extend(standalone_errors)
@@ -699,7 +705,7 @@ class UpdaterService(QObject):
         auto_appimages = [it for it in (results.get("appimages") or [])
                           if not it.get("manual")]
         if dnf_failed and fp_failed and rt_failed and not tool_items \
-                and not auto_standalone and not auto_appimages:
+                and not fw_items and not auto_standalone and not auto_appimages:
             raise RuntimeError("Prüfung fehlgeschlagen – keine Quelle konnte gelesen werden.")
 
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -964,7 +970,9 @@ class UpdaterService(QObject):
 
     def _check_flatpak(self) -> tuple[list[dict], bool]:
         if not which("flatpak"):
-            return [], True
+            # Kein Flatpak auf diesem System: Quelle still überspringen,
+            # kein Fehler (sonst „aktuell“ bzw. Fehlermeldung auf Systemen ohne Flatpak falsch)
+            return [], False
 
         def _one(scope_flag: tuple[str, str]):
             scope, flag = scope_flag
@@ -972,7 +980,8 @@ class UpdaterService(QObject):
                 r = run(["flatpak", "remote-ls", "--updates", "--app", flag,
                          "--columns=application,name,version,origin"], timeout=180)
                 if r.returncode != 0:
-                    return []
+                    # Echter Fehler (z. B. offline) – NICHT als „keine Updates“ werten
+                    return None
                 out = []
                 for it in parse_flatpak_list(r.stdout):
                     it["scope"] = scope
@@ -997,7 +1006,7 @@ class UpdaterService(QObject):
     def _check_flatpak_runtimes(self) -> tuple[list[dict], bool]:
         """Prüft Flatpak-Laufzeiten (Runtimes) getrennt je Benutzer/System."""
         if not which("flatpak"):
-            return [], True
+            return [], False
 
         def _one(scope_flag: tuple[str, str]):
             scope, flag = scope_flag
@@ -1005,7 +1014,7 @@ class UpdaterService(QObject):
                 r = run(["flatpak", "remote-ls", "--updates", "--runtime", flag,
                          "--columns=ref,application,name,version,origin"], timeout=180)
                 if r.returncode != 0:
-                    return []
+                    return None
                 out = []
                 for it in parse_flatpak_runtime_list(r.stdout):
                     it["scope"] = scope
@@ -1124,7 +1133,7 @@ class UpdaterService(QObject):
         try:
             req = urllib.request.Request(
                 f"https://crates.io/api/v1/crates/{name}",
-                headers={"User-Agent": "Kernwacht/2.2 (update check)"},
+                headers={"User-Agent": f"Kernwacht/{_APP_VERSION} (update check)"},
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.load(resp)
@@ -1636,7 +1645,18 @@ class UpdaterService(QObject):
         return {"steps": plan}
 
     def needs_reboot(self) -> bool:
-        """Vergleicht laufenden Kernel mit installierten Kernel-Paketen (kein Plugin nötig)."""
+        """Vergleicht laufenden Kernel mit installierten Kernel-Paketen (kein Plugin nötig).
+
+        Distro-generisch: Debian/Ubuntu markieren Neustart-Bedarf über
+        /run/reboot-required (bzw. /var/run/reboot-required); RPM-Systeme
+        vergleichen den laufenden Kernel mit den installierten Paketen.
+        """
+        for flag_file in ("/run/reboot-required", "/var/run/reboot-required"):
+            try:
+                if Path(flag_file).exists():
+                    return True
+            except OSError:
+                pass
         if not which("rpm"):
             return False
         try:

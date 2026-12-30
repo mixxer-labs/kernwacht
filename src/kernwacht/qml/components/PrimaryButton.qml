@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Kernwacht
 
 // Haupt-Aktionsbutton (Pill, Akzentfarbe).
+// Zugänglich: Tastatur (Tab + Leertaste/Enter), Fokus-Ring, Screenreader-Name.
 Item {
     id: root
     property string text: ""
@@ -11,10 +12,25 @@ Item {
     signal clicked()
 
     implicitWidth: label.implicitWidth + 36 + (root.busy ? 22 : 0)
-    implicitHeight: 34
+    implicitHeight: 40
     scale: ma.pressed && root.enabled && !root.busy ? 0.96 : 1.0
     Behavior on scale { SpringAnimation { spring: Theme.springPress; damping: Theme.springPressDamping; epsilon: Theme.springEpsilon } }
     Behavior on implicitWidth { NumberAnimation { duration: Theme.animMs; easing.type: Easing.OutCubic } }
+    focus: true
+    activeFocusOnTab: root.enabled && !root.busy
+    Accessible.role: Accessible.Button
+    Accessible.name: root.busy ? "Bitte warten" : root.text
+    Accessible.description: root.busy ? "Aktion läuft" : ""
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: height / 2
+        color: "transparent"
+        border.color: Theme.accent
+        border.width: 2
+        visible: root.activeFocus
+    }
 
     Rectangle {
         id: bgRect
@@ -38,7 +54,7 @@ Item {
             id: label
             text: root.busy ? "Bitte warten …" : root.text
             font.family: Theme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: Math.round(13 * Theme.fontScale)
             font.weight: Font.Medium
             color: Theme.accentText
         }
@@ -49,6 +65,16 @@ Item {
         anchors.fill: parent
         enabled: root.enabled && !root.busy
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.clicked()
+        onClicked: {
+            root.forceActiveFocus()
+            root.clicked()
+        }
+    }
+
+    Keys.onPressed: (event) => {
+        if (root.enabled && !root.busy && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            root.clicked()
+            event.accepted = true
+        }
     }
 }

@@ -12,7 +12,22 @@ ColumnLayout {
 
     signal toastRequested(string msg, bool isError)
 
-    readonly property bool needsTicks: true
+    property bool paused: false
+    readonly property bool needsTicks: !root.paused
+    property int nowTick: 0
+    readonly property int standAgeSec: {
+        root.nowTick
+        if (!root.snap || !root.snap.ts) return 0
+        var age = Math.floor(Date.now() / 1000) - Math.floor(root.snap.ts)
+        return age > 0 ? age : 0
+    }
+
+    Timer {
+        interval: 1000
+        running: root.paused
+        repeat: true
+        onTriggered: root.nowTick++
+    }
 
     property var snap: ({})
     property string tab: "apps"          // apps | background
@@ -140,7 +155,7 @@ ColumnLayout {
             Text {
                 text: "Task-Manager"
                 font.family: Theme.fontFamily
-                font.pixelSize: 20
+                font.pixelSize: Math.round(20 * Theme.fontScale)
                 font.weight: Font.DemiBold
                 color: Theme.textPrimary
             }
@@ -149,7 +164,7 @@ ColumnLayout {
                     ? root.userGroups.length + " Apps geöffnet · " + root.procs.length + " Prozesse laufen"
                     : "Wird geladen …"
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
             }
         }
@@ -158,6 +173,18 @@ ColumnLayout {
             model: ["Geöffnete Apps", "Hintergrund"]
             currentIndex: root.tab === "background" ? 1 : 0
             onSelected: (i) => root.tab = i === 1 ? "background" : "apps"
+        }
+        PillButton {
+            text: root.paused ? "Fortsetzen" : "Pausieren"
+            selected: root.paused
+            onClicked: root.paused = !root.paused
+        }
+        Text {
+            visible: root.paused
+            text: "Stand vor " + root.standAgeSec + " s (pausiert)"
+            font.family: Theme.fontFamily
+            font.pixelSize: Math.round(12 * Theme.fontScale)
+            color: Theme.warn
         }
     }
 
@@ -178,7 +205,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: root.firstInsight ? root.firstInsight.text : ""
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * Theme.fontScale)
                 color: Theme.textPrimary
                 wrapMode: Text.WordWrap
             }
@@ -233,14 +260,14 @@ ColumnLayout {
                                 Text {
                                     text: "PROZESSOR"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.textSecondary
                                 }
                                 Text {
                                     text: "Prozessor (CPU)"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 15
+                                    font.pixelSize: Math.round(15 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.textPrimary
                                 }
@@ -249,7 +276,7 @@ ColumnLayout {
                             Text {
                                 text: (root.cpu.percent || 0).toFixed(0).replace(".", ",") + " %"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 22
+                                font.pixelSize: Math.round(22 * Theme.fontScale)
                                 font.weight: Font.DemiBold
                                 color: (root.cpu.percent || 0) > 85 ? Theme.warn : Theme.textPrimary
                             }
@@ -265,7 +292,7 @@ ColumnLayout {
                                 text: root.cpuWord(root.cpu.percent || 0)
                                     + (root.cpu.cores ? " · " + root.cpu.cores + " Kerne" : "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -275,7 +302,7 @@ ColumnLayout {
                                 text: root.cpu.temp !== null && root.cpu.temp !== undefined
                                     ? root.cpu.temp.toFixed(0) + " °C" : ""
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: root.cpu.temp > 85 ? Theme.warn : Theme.textSecondary
                             }
                         }
@@ -297,14 +324,14 @@ ColumnLayout {
                                 Text {
                                     text: "ARBEITSSPEICHER"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.textSecondary
                                 }
                                 Text {
                                     text: "Arbeitsspeicher (RAM)"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 15
+                                    font.pixelSize: Math.round(15 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.textPrimary
                                 }
@@ -313,7 +340,7 @@ ColumnLayout {
                             Text {
                                 text: (root.mem.percent || 0).toFixed(0) + " %"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 22
+                                font.pixelSize: Math.round(22 * Theme.fontScale)
                                 font.weight: Font.DemiBold
                                 color: (root.mem.percent || 0) > 85 ? Theme.warn : Theme.textPrimary
                             }
@@ -337,7 +364,7 @@ ColumnLayout {
                             text: root.fmtGb((root.mem.used_kb || 0) * 1024) + " von "
                                 + root.fmtGb((root.mem.total_kb || 0) * 1024) + " genutzt"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -347,7 +374,7 @@ ColumnLayout {
                                 ? "Frei: " + root.fmtGb((root.mem.available_kb || 0) * 1024)
                                 : "Frei: " + root.fmtGb((root.mem.available_kb || 0) * 1024)
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -369,14 +396,14 @@ ColumnLayout {
                                 Text {
                                     text: "SPEICHERPLATZ"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.textSecondary
                                 }
                                 Text {
                                     text: "Speicher"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 15
+                                    font.pixelSize: Math.round(15 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.textPrimary
                                 }
@@ -385,7 +412,7 @@ ColumnLayout {
                             Text {
                                 text: root.rootDisk.percent !== undefined ? root.rootDisk.percent.toFixed(0) + " %" : "–"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 22
+                                font.pixelSize: Math.round(22 * Theme.fontScale)
                                 font.weight: Font.DemiBold
                                 color: (root.rootDisk.percent || 0) > 90 ? Theme.warn : Theme.textPrimary
                             }
@@ -410,7 +437,7 @@ ColumnLayout {
                                 ? root.fmtGb(root.rootDisk.used || 0) + " von " + root.fmtGb(root.rootDisk.total) + " belegt"
                                 : "Speicherplatz wird ermittelt …"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -418,7 +445,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             text: root.rootDisk.free ? "Noch frei: " + root.fmtGb(root.rootDisk.free) : ""
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -437,7 +464,7 @@ ColumnLayout {
                     Text {
                         text: "Geöffnete Apps"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 15
+                        font.pixelSize: Math.round(15 * Theme.fontScale)
                         font.weight: Font.Medium
                         color: Theme.textPrimary
                     }
@@ -445,7 +472,7 @@ ColumnLayout {
                     Text {
                         text: root.userGroups.length + " Apps"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -454,7 +481,7 @@ ColumnLayout {
                     visible: root.userGroups.length === 0
                     text: root.hasData ? "Derzeit laufen keine eigenen Programme." : "Liste wird gerade erstellt …"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 12
+                    font.pixelSize: Math.round(12 * Theme.fontScale)
                     color: Theme.textSecondary
                 }
 
@@ -498,14 +525,14 @@ ColumnLayout {
                     Text {
                         text: "Hintergrund & System"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 15
+                        font.pixelSize: Math.round(15 * Theme.fontScale)
                         font.weight: Font.Medium
                         color: Theme.textPrimary
                     }
                     Text {
                         text: "Diese Dienste gehören zum Betriebssystem und laufen im Hintergrund. Sie brauchen in der Regel keine Aufmerksamkeit."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -514,7 +541,7 @@ ColumnLayout {
                         visible: root.backgroundGroups.length === 0
                         text: "Keine Hintergrund-Dienste gefunden."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                     Repeater {
@@ -567,7 +594,7 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 text: modelData.name
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 13
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -583,7 +610,7 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     text: modelData.kind === "system" ? "System" : "Geschützt"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: modelData.kind === "system" ? Theme.textSecondary : Theme.warn
                                 }
@@ -593,7 +620,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             text: modelData.count + (modelData.count === 1 ? " Prozess" : " Prozesse")
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -602,7 +629,7 @@ ColumnLayout {
                     Text {
                         text: root.fmtCpu(modelData.cpu)
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textPrimary
                         horizontalAlignment: Text.AlignRight
                         Layout.preferredWidth: 58
@@ -611,7 +638,7 @@ ColumnLayout {
                     Text {
                         text: root.fmtGb(modelData.rss)
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textPrimary
                         horizontalAlignment: Text.AlignRight
                         Layout.preferredWidth: 70
@@ -639,7 +666,7 @@ ColumnLayout {
                     Text {
                         text: "›"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 18
+                        font.pixelSize: Math.round(18 * Theme.fontScale)
                         color: Theme.textSecondary
                         Layout.alignment: Qt.AlignVCenter
                         Layout.preferredWidth: 16
@@ -682,7 +709,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.name
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -690,7 +717,7 @@ ColumnLayout {
                             Text {
                                 text: root.fmtCpu(modelData.cpu)
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 horizontalAlignment: Text.AlignRight
                                 Layout.preferredWidth: 54
@@ -698,7 +725,7 @@ ColumnLayout {
                             Text {
                                 text: root.fmtGb(modelData.rss)
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 horizontalAlignment: Text.AlignRight
                                 Layout.preferredWidth: 60
@@ -722,7 +749,7 @@ ColumnLayout {
                         visible: groupRowRoot.open && root.procsOf(groupRowRoot.modelData.id).length === 0
                         text: "Keine laufenden Prozesse mehr in dieser App."
                         font.family: Theme.fontFamily
-                        font.pixelSize: 11
+                        font.pixelSize: Math.round(11 * Theme.fontScale)
                         color: Theme.textSecondary
                         Layout.leftMargin: 52
                         Layout.bottomMargin: 8
@@ -742,7 +769,7 @@ ColumnLayout {
             Text {
                 text: root.killTarget ? "„" + root.killTarget.name + "“ beenden?" : ""
                 font.family: Theme.fontFamily
-                font.pixelSize: 15
+                font.pixelSize: Math.round(15 * Theme.fontScale)
                 font.weight: Font.Medium
                 color: Theme.textPrimary
                 wrapMode: Text.WordWrap
@@ -753,7 +780,7 @@ ColumnLayout {
                     ? "Die App wird sofort beendet. Ungespeicherte Daten gehen verloren."
                     : "Die App bekommt eine Chance, offene Arbeit zu speichern, und wird dann beendet."
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true

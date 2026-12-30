@@ -21,8 +21,23 @@ ohne WebView und ohne dauerhaft laufenden Hintergrunddienst.
   Glas-Karten; geöffnete Apps werden zu einer Zeile pro App gebündelt,
   Hintergrunddienste getrennt und durchsuchbar angezeigt.
 - **Einstellungen** – Updates ohne wiederholte Passwortabfrage (sicher über
-  Polkit), automatische Update-Prüfung, Design und Bewegung, Speicher
-  aufräumen, Energieprofil und Autostart-Programme.
+  Polkit), automatische Update-Prüfung, Design, Textgröße und Bewegung,
+  Speicher aufräumen, Energieprofil und Autostart-Programme.
+
+## App-Aktualisierung (Self-Update)
+
+Kernwacht aktualisiert sich selbst über die offiziellen GitHub-Releases –
+auf allen Distributionen gleich, ohne Root für die App selbst:
+
+- Die App prüft standardmäßig automatisch (höchstens einmal pro Tag, im
+  Hintergrund-Check inklusive Benachrichtigung) auf eine neuere stabile
+  Version. Installiert wird nie ohne deinen Klick.
+- Vor der Installation wird die SHA-256-Prüfsumme des Release-Archivs
+  geprüft; die aktuelle Installation wird gesichert und bei Fehlern
+  unverändert behalten. Danach startet Kernwacht neu.
+- Im Repository gestartet (Entwicklungs-Installation) aktualisiert sich die
+  App nicht selbst – dort gilt `git pull` + `./install.sh`. Die Schaltflächen
+  in den Einstellungen erklären das und führen zur Release-Seite.
 
 Kernwacht ist ein unabhängiges Open-Source-Projekt und steht in keiner
 Verbindung zu Fedora, Red Hat oder dem KDE-Projekt.
@@ -50,8 +65,9 @@ und nutzt den passenden Paketmanager:
 
 Entwicklung und der Haupttest laufen auf Fedora; die anderen
 Distributionen sind durch Parser-Tests und die Ubuntu-CI abgesichert.
-Die App-Suche im Bereich „Apps“ (Fedora-Paketquellen) ist Fedora-first –
-Flathub-Suche und Flatpak-Verwaltung funktionieren überall.
+Die App-Suche im Bereich „Apps“ nutzt die Paketquellen deines Systems
+(apt/pacman/zypper/DNF5) plus Flathub – Flatpak-Verwaltung funktioniert
+überall. Die Oberfläche zeigt den automatisch erkannten Distributionsnamen.
 
 Die App installiert sich benutzerlokal. Nur der optionale Root-Helper für
 Systemänderungen wird einmalig mit `sudo` an die Systempfade kopiert.

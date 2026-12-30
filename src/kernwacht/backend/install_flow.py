@@ -433,6 +433,7 @@ class InstallController(QObject):
         elif kind == "rm":
             paths = payload or []
             self._rm_queue = list(paths)
+            self._rm_failed = False
             self._rm_next()
         elif kind == "trash":
             from .util import AsyncTask
@@ -451,7 +452,8 @@ class InstallController(QObject):
         paths = getattr(self, "_rm_queue", [])
         if not paths:
             self._rm_active = False
-            self._record("rm", True)
+            # Ehrliche Abrechnung: Erfolg nur, wenn wirklich alles entfernt wurde
+            self._record("rm", not getattr(self, "_rm_failed", False))
             self._next()
             return
         path = paths.pop(0)
@@ -463,10 +465,15 @@ class InstallController(QObject):
             ok = False
         if not ok:
             self.log.emit(f"Übersprungen (Pfad nicht im Benutzerordner): {path}")
+            self._rm_failed = True
             self._rm_next()
             return
         self._rm_active = True
-        self._runner.start("rm", ["-rf", str(p)], f"Entferne {Path(path).name} …")
+        if not self._runner.start("rm", ["-rf", str(p)], f"Entferne {Path(path).name} …"):
+            self._rm_active = False
+            self._rm_failed = True
+            self.log.emit(f"Konnte nicht starten: rm -rf {p}")
+            self._rm_next()
 
     def _start_standalone(self, script_args: list[str], label: str, kind: str) -> None:
         """Startet das Standalone-Skript (ohne Shell) als einen Schritt."""
@@ -539,7 +546,10 @@ class InstallController(QObject):
 
     def _on_runner_done(self, code: int, label: str) -> None:
         if getattr(self, "_rm_active", False):
-            # rm-Schritte werden gesammelt in _rm_next abgerechnet
+            # rm-Schritte werden gesammelt in _rm_next abgerechnet –
+            # aber nur mit ehrlichem Ergebnis (Exit-Code zählt)
+            if code != 0:
+                self._rm_failed = True
             self._rm_next()
             return
         ok = code == 0

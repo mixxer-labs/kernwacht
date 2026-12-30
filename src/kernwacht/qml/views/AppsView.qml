@@ -29,6 +29,8 @@ ColumnLayout {
     property var batchPreview: null
     property bool batchDialogOpen: false
     property bool deleteData: false
+    property string scanErrorMsg: ""
+    property string storeErrorMsg: ""
 
     readonly property int selectedCount: Object.keys(selectedIds).filter(function (k) { return selectedIds[k] }).length
     readonly property var updateResult: backend.updates.lastResult || null
@@ -132,9 +134,19 @@ ColumnLayout {
 
     Connections {
         target: backend.apps
-        function onScanDone(res) { root.allApps = root.toArr(res.apps) }
-        function onScanFailed(_msg) { root.allApps = [] }
-        function onSearchDone(res) { root.storeResults = root.toArr(res.items) }
+        function onScanDone(res) {
+            root.allApps = root.toArr(res.apps)
+            root.scanErrorMsg = ""
+        }
+        function onScanFailed(msg) {
+            // Alte Liste behalten und den Fehler zeigen statt eine leere Liste vorzutäuschen
+            root.scanErrorMsg = msg && msg.length > 0 ? msg
+                : "Die App-Liste konnte nicht gelesen werden. Bitte erneut versuchen."
+        }
+        function onSearchDone(res) {
+            root.storeResults = root.toArr(res.items)
+            root.storeErrorMsg = res && res.error ? String(res.error) : ""
+        }
     }
 
     Connections {
@@ -142,10 +154,14 @@ ColumnLayout {
         function onPreviewDone(preview) {
             root.uninstallPreview = preview
             root.deleteData = false
+            if (preview && preview.error)
+                root.toastRequested(String(preview.error), true)
         }
         function onBatchPreviewDone(preview) {
             root.batchPreview = preview
             root.deleteData = false
+            if (preview && preview.error)
+                root.toastRequested(String(preview.error), true)
         }
     }
 
@@ -245,6 +261,7 @@ ColumnLayout {
                 id: searchField
                 Layout.fillWidth: true
                 Layout.maximumWidth: 360
+                label: "Installierte Apps filtern"
                 placeholderText: "Installierte Apps durchsuchen …"
                 onTextEdited: (t) => root.search = t
             }
@@ -260,15 +277,20 @@ ColumnLayout {
                 onClicked: root.filter = "Update verfügbar"
             }
             PillButton {
-                text: "Alphabetisch"
-                selected: true
-                onClicked: {}
-            }
-            PillButton {
                 text: root.showSystemComponents ? "Systemkomponenten ausblenden" : "Systemkomponenten anzeigen"
                 selected: root.showSystemComponents
                 onClicked: root.showSystemComponents = !root.showSystemComponents
             }
+        }
+
+        Text {
+            visible: root.scanErrorMsg.length > 0
+            Layout.fillWidth: true
+            text: "App-Liste konnte nicht aktualisiert werden: " + root.scanErrorMsg + " Die zuletzt gelesene Liste bleibt angezeigt."
+            font.family: Theme.fontFamily
+            font.pixelSize: Math.round(12 * Theme.fontScale)
+            color: Theme.warn
+            wrapMode: Text.WordWrap
         }
 
         GridView {
@@ -383,7 +405,7 @@ ColumnLayout {
                                 Text {
                                     text: modelData.name
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 14
+                                    font.pixelSize: Math.round(14 * Theme.fontScale)
                                     font.weight: Font.Medium
                                     color: Theme.textPrimary
                                     elide: Text.ElideRight
@@ -400,7 +422,7 @@ ColumnLayout {
                                         anchors.centerIn: parent
                                         text: "Update verfügbar"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Math.round(10 * Theme.fontScale)
                                         font.weight: Font.DemiBold
                                         color: Theme.accent
                                     }
@@ -409,7 +431,7 @@ ColumnLayout {
                             Text {
                                 text: (modelData.comment || modelData.generic_name || "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -427,7 +449,7 @@ ColumnLayout {
                                         anchors.centerIn: parent
                                         text: modelData.source === "Flatpak" ? "App" : "System"
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Math.round(10 * Theme.fontScale)
                                         color: Theme.textSecondary
                                     }
                                 }
@@ -435,13 +457,13 @@ ColumnLayout {
                                     visible: !!(modelData.version && modelData.version.length > 0)
                                     text: modelData.version
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 11
+                                    font.pixelSize: Math.round(11 * Theme.fontScale)
                                     color: Theme.textSecondary
                                 }
                                 Text {
                                     text: root.fmtSize(modelData.size_kb)
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 11
+                                    font.pixelSize: Math.round(11 * Theme.fontScale)
                                     color: Theme.textSecondary
                                 }
                             }
@@ -502,7 +524,7 @@ ColumnLayout {
                     Layout.alignment: Qt.AlignHCenter
                     text: backend.apps.scanning ? "Installierte Apps werden geladen …" : "Keine Apps gefunden."
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     color: Theme.textSecondary
                 }
             }
@@ -514,7 +536,7 @@ ColumnLayout {
             text: root.filtered.length + " Apps angezeigt"
                 + (root.showSystemComponents ? "" : " · Systemkomponenten sind ausgeblendet")
             font.family: Theme.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: Math.round(12 * Theme.fontScale)
             color: Theme.textSecondary
         }
 
@@ -523,7 +545,7 @@ ColumnLayout {
             visible: root.mode === "installed"
             text: "Tipp: Rechtsklick auf eine App zeigt alle Aktionen. Mit „Auswählen“ kannst du mehrere Apps gleichzeitig entfernen – geschützte Systemkomponenten bleiben dabei außen vor."
             font.family: Theme.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: Math.round(12 * Theme.fontScale)
             color: Theme.textSecondary
             wrapMode: Text.WordWrap
         }
@@ -551,6 +573,7 @@ ColumnLayout {
                     AppleSearchField {
                         id: storeSearchField
                         Layout.fillWidth: true
+                        label: "Im Store suchen"
                         placeholderText: "Neue App suchen (z. B. VLC, GIMP, Firefox) …"
                         onTextEdited: (t) => {
                             root.storeQuery = t
@@ -565,13 +588,23 @@ ColumnLayout {
                     }
                 }
 
+                Text {
+                    visible: root.storeErrorMsg.length > 0
+                    Layout.fillWidth: true
+                    text: "Die Suche war nicht erfolgreich: " + root.storeErrorMsg
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(12 * Theme.fontScale)
+                    color: Theme.warn
+                    wrapMode: Text.WordWrap
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
                     Text {
                         text: "Schnellsuche:"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                     Repeater {
@@ -601,7 +634,7 @@ ColumnLayout {
                 Text {
                     text: "Installiere App …"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     color: Theme.textPrimary
                 }
             }
@@ -646,7 +679,7 @@ ColumnLayout {
                             Text {
                                 text: modelData.name
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
                                 font.weight: Font.Medium
                                 color: Theme.textPrimary
                                 elide: Text.ElideRight
@@ -662,7 +695,7 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     text: "Empfohlen"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     font.weight: Font.DemiBold
                                     color: Theme.ok
                                 }
@@ -677,7 +710,7 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     text: modelData.source === "Flatpak" ? "App" : "Aus Fedora-Quellen"
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Math.round(10 * Theme.fontScale)
                                     color: Theme.textSecondary
                                 }
                             }
@@ -686,7 +719,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             text: modelData.desc || ""
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -703,7 +736,7 @@ ColumnLayout {
                             anchors.centerIn: parent
                             text: "Installiert ✓"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 12
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
                             font.weight: Font.Medium
                             color: Theme.ok
                         }
@@ -743,7 +776,7 @@ ColumnLayout {
                             ? "Keine passende App gefunden."
                             : "Gib oben einen App-Namen ein oder wähle eine Schnellsuche.")
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     color: Theme.textSecondary
                 }
             }
@@ -762,7 +795,7 @@ ColumnLayout {
             Text {
                 text: root.selectedCount + (root.selectedCount === 1 ? " App ausgewählt" : " Apps ausgewählt")
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * Theme.fontScale)
                 font.weight: Font.Medium
                 color: Theme.textPrimary
             }
@@ -782,6 +815,7 @@ ColumnLayout {
     // ------------------------------------------------------------ Detail Installiert
     GlassDialog {
         id: detailDialog
+        onClosed: root.detailApp = null
         title: root.detailApp ? root.detailApp.name : ""
         ColumnLayout {
             anchors.fill: parent
@@ -798,14 +832,14 @@ ColumnLayout {
                     Text {
                         text: root.detailApp ? root.detailApp.name : ""
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
                     Text {
                         text: root.detailApp ? (root.detailApp.comment || root.detailApp.generic_name || "") : ""
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -815,13 +849,13 @@ ColumnLayout {
             Text {
                 text: "Quelle: " + (root.detailApp ? (root.detailApp.source === "Flatpak" ? "App" : "System-App") : "")
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
             }
             Text {
                 text: "Größe: " + root.fmtSize(root.detailApp ? root.detailApp.size_kb : null)
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
             }
             Text {
@@ -830,7 +864,7 @@ ColumnLayout {
                     ? "Geschützt: " + root.detailApp.safety_reason
                     : root.detailApp ? root.detailApp.safety_reason : ""
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -866,6 +900,7 @@ ColumnLayout {
     GlassDialog {
         id: storeDetailDialog
         title: root.storeDetailApp ? root.storeDetailApp.name : ""
+        onClosed: root.storeDetailApp = null
         ColumnLayout {
             anchors.fill: parent
             spacing: 10
@@ -882,7 +917,7 @@ ColumnLayout {
                     Text {
                         text: root.storeDetailApp ? (root.storeDetailApp.name || root.storeDetailApp.app_id) : ""
                         font.family: Theme.fontFamily
-                        font.pixelSize: 17
+                        font.pixelSize: Math.round(17 * Theme.fontScale)
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
                         wrapMode: Text.WordWrap
@@ -890,10 +925,10 @@ ColumnLayout {
                     }
                     Text {
                         text: root.storeDetailApp
-                            ? (root.storeDetailApp.source === "Flatpak" ? "App · isoliert und aktuell" : "Aus den offiziellen Fedora-Quellen")
+                            ? (root.storeDetailApp.source === "Flatpak" ? "App · isoliert und aktuell" : "Aus den offiziellen Quellen deines Systems")
                             : ""
                         font.family: Theme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
@@ -902,7 +937,7 @@ ColumnLayout {
                 visible: !!(root.storeDetailApp && root.storeDetailApp.desc && root.storeDetailApp.desc.length > 0)
                 text: root.storeDetailApp ? root.storeDetailApp.desc : ""
                 font.family: Theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * Theme.fontScale)
                 color: Theme.textPrimary
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -911,7 +946,7 @@ ColumnLayout {
                 visible: !!(root.storeDetailApp && root.storeDetailApp.recommended)
                 text: root.storeDetailApp ? (root.storeDetailApp.recommend_reason || "Empfohlen für dein System.") : ""
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.ok
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -920,7 +955,7 @@ ColumnLayout {
                 visible: backend.installer.busy && root.installingAppId.length > 0
                 text: "Installation läuft …"
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.accent
             }
         }
@@ -952,7 +987,7 @@ ColumnLayout {
                     anchors.centerIn: parent
                     text: "Installiert ✓"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     font.weight: Font.Medium
                     color: Theme.ok
                 }
@@ -967,6 +1002,7 @@ ColumnLayout {
     GlassDialog {
         id: uninstallDialog
         title: "App entfernen"
+        onClosed: root.uninstallApp = null
         ColumnLayout {
             anchors.fill: parent
             spacing: 10
@@ -974,9 +1010,18 @@ ColumnLayout {
             Text {
                 text: root.uninstallApp ? "„" + root.uninstallApp.name + "“ wirklich entfernen?" : ""
                 font.family: Theme.fontFamily
-                font.pixelSize: 15
+                font.pixelSize: Math.round(15 * Theme.fontScale)
                 font.weight: Font.Medium
                 color: Theme.textPrimary
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            Text {
+                visible: !!(root.uninstallPreview && root.uninstallPreview.error)
+                text: root.uninstallPreview ? String(root.uninstallPreview.error) : ""
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(12 * Theme.fontScale)
+                color: Theme.danger
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
@@ -985,7 +1030,7 @@ ColumnLayout {
                 text: "Entfernen ist nicht möglich: Diese App wird noch vom System gebraucht (" +
                       (root.uninstallPreview ? root.uninstallPreview.blocked_by.join(", ") : "") + ")."
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.danger
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -994,14 +1039,14 @@ ColumnLayout {
                 visible: !root.uninstallPreview
                 text: "Wird geprüft …"
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
             }
             Text {
                 visible: !!(root.uninstallPreview && root.uninstallPreview.blocked_by && root.uninstallPreview.blocked_by.length === 0)
                 text: "Ungenutzte Abhängigkeiten werden danach automatisch mitbereinigt."
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -1023,7 +1068,7 @@ ColumnLayout {
                         Text {
                             text: modelData.path
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
@@ -1031,7 +1076,7 @@ ColumnLayout {
                         Text {
                             text: root.fmtBytes(modelData.size || 0)
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                         }
                     }
@@ -1075,9 +1120,11 @@ ColumnLayout {
             Text {
                 text: !root.batchPreview
                     ? "Wird geprüft …"
-                    : root.batchPreview.removable_count + " von " + root.batchPreview.count + " Apps können entfernt werden."
+                    : root.batchPreview.error
+                      ? String(root.batchPreview.error)
+                      : (root.batchPreview.removable_count || 0) + " von " + (root.batchPreview.count || 0) + " Apps können entfernt werden."
                 font.family: Theme.fontFamily
-                font.pixelSize: 14
+                font.pixelSize: Math.round(14 * Theme.fontScale)
                 font.weight: Font.Medium
                 color: Theme.textPrimary
                 wrapMode: Text.WordWrap
@@ -1088,7 +1135,7 @@ ColumnLayout {
                 text: "Übersprungen (geschützt oder noch gebraucht): " +
                       (root.batchPreview && root.batchPreview.blocked_by ? root.batchPreview.blocked_by.join(" · ") : "")
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.warn
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -1097,7 +1144,7 @@ ColumnLayout {
                 visible: !!(root.batchPreview && root.batchPreview.removable_count > 0)
                 text: "Alle zugehörigen ungenutzten Abhängigkeiten werden anschließend automatisch mitbereinigt."
                 font.family: Theme.fontFamily
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true

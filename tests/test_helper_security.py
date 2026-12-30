@@ -53,33 +53,45 @@ def test_configure_passwordless_validation():
     argv2 = ph.build_argv("configure-passwordless", ["disable", "testuser"])
     assert argv2 is not None and "disable" in argv2
     # Böse Benutzernamen / Modi werden strikt abgelehnt
-    for evil_user in ["root; rm -rf /", "a b", "../etc", "-root", "Root", "a/b", "a.b", "", "a" * 40]:
+    for evil_user in ["root; rm -rf /", "a b", "../etc", "-root", "a/b", 'a"b',
+                      "a\\b", "", "a" * 70, ".testuser", "böser;name"]:
         assert ph.build_argv("configure-passwordless", ["enable", evil_user]) is None, evil_user
     assert ph.build_argv("configure-passwordless", ["vielleicht", "testuser"]) is None
     assert ph.build_argv("configure-passwordless", ["enable"]) is None
     assert ph.build_argv("configure-passwordless", ["enable", "testuser", "extra"]) is None
     assert ph.valid_username("testuser")
     assert ph.valid_username("_test-user1")
+    assert ph.valid_username("first.last")
+    assert ph.valid_username("user@domain.example")
+    assert ph.valid_username("Max.Mustermann")
     assert not ph.valid_username("0root")
 
 
 def test_passwordless_rule_content_is_exact_and_scoped(tmp_path, monkeypatch):
     content = ph.passwordless_rule_content("testuser")
     assert content is not None
-    # Nur die Update-Aktion, nur dieser Benutzer, nur wheel-Mitglieder
+    # Nur die Update-Aktion, nur dieser Benutzer, nur Admin-Gruppen-Mitglieder
+    # (sudo auf Debian/Ubuntu, wheel auf allen anderen Familien)
+    expected_group = ph.passwordless_group()
+    assert expected_group in ("wheel", "sudo")
     assert content.count("org.kernwacht.update") == 1
     assert 'subject.user == "testuser"' in content
-    assert 'subject.isInGroup("wheel")' in content
+    assert f'subject.isInGroup("{expected_group}")' in content
     assert "polkit.Result.YES" in content
     assert "org.kernwacht.manage" not in content
     assert "org.kernwacht.configure-policy" not in content
     assert ph.passwordless_rule_content("testuser; rm") is None
 
-    # Echter Systemzustand: nur exakt passende Datei gilt als aktiv
+    # Echter Systemzustand: nur exakt passende Datei UND installierte
+    # Polkit-Richtlinie gelten als aktiv
     rule = tmp_path / "50-kernwacht-updates.rules"
+    policy = tmp_path / "org.kernwacht.policy"
     monkeypatch.setattr(ph, "POLKIT_RULE_PATH", rule)
+    monkeypatch.setattr(ph, "POLKIT_POLICY_PATH", policy)
     assert ph.passwordless_enabled("testuser") is False
     rule.write_text(content, encoding="utf-8")
+    assert ph.passwordless_enabled("testuser") is False  # Richtlinie fehlt noch
+    policy.write_text("<policy/>", encoding="utf-8")
     assert ph.passwordless_enabled("testuser") is True
     assert ph.passwordless_enabled("anderer") is False
     rule.write_text(content.replace("testuser", "anderer"), encoding="utf-8")
@@ -230,3 +242,31 @@ def test_multi_distro_helper_commands():
                           capture_output=True, text=True).returncode == 2
     assert subprocess.run([man_shim, "pacman-upgrade"],
                           capture_output=True, text=True).returncode == 2
+
+
+def test_passwordless_group_per_family(monkeypatch):
+    monkeypatch.setattr(ph, "distro_family", lambda: "apt")
+    assert ph.passwordless_group() == "sudo"
+    rule = ph.passwordless_rule_content("testuser", group="sudo")
+    assert rule is not None and 'isInGroup("sudo")' in rule
+    monkeypatch.setattr(ph, "distro_family", lambda: "dnf")
+    assert ph.passwordless_group() == "wheel"
+    rule = ph.passwordless_rule_content("testuser")
+    assert rule is not None and 'isInGroup("wheel")' in rule
+    assert ph.passwordless_rule_content("testuser", group="root") is None
+
+
+def test_helper_drift_is_bool():
+    assert isinstance(ph.helper_drift(), bool)
+
+
+def test_helper_script_multi_distro_dispatch():
+    helper = str(ph.HELPER_CANDIDATES[-1])
+    txt = Path(helper).read_text(encoding="utf-8")
+    assert "apt-get remove" in txt
+    assert "pacman -Rns" in txt
+    assert "zypper remove" in txt
+    assert "apt-get autoremove" in txt
+    assert "pm_family()" in txt
+    assert 'required_group="sudo"' in txt
+    assert "[A-Za-z0-9._@-]" in txt
