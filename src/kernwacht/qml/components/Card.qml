@@ -2,46 +2,67 @@ import QtQuick
 import QtQuick.Layouts
 import Kernwacht
 
-// Abgerundete Glas-Karte: transluzentes Fill mit 1-px-Specular-Rim oben,
-// dezentem Glanzverlauf und weicher Kontur. Für lange Listen ist das
-// bewusst das hochperformante Fill-Modell (kein Live-Blur pro Zeile).
+// Schlanke abgerundete Glas-Karte mit dezentem Hover-Glanz,
+// 1-px-Specular-Rim oben und optionalem bouncy Druck-Feedback.
 Rectangle {
     id: root
     implicitWidth: col.implicitWidth + col.anchors.margins * 2
     implicitHeight: col.implicitHeight + col.anchors.margins * 2
     radius: Theme.radius
     property bool glass: false
-    gradient: Gradient {
-        GradientStop { position: 0.0; color: root.glass ? Theme.glassFillTop : Theme.surfaceGrouped }
-        GradientStop { position: 0.35; color: root.glass ? Theme.glassFillBottom : Theme.surfaceGrouped }
-        GradientStop { position: 1.0; color: root.glass ? Theme.glassFillBottom : Theme.surfaceGrouped }
-    }
-    border.color: root.glass ? Theme.glassBorder : Theme.hairlineEffective
-    border.width: 1
-    Behavior on border.color { ColorAnimation { duration: Theme.animMs; easing.type: Theme.easingSpring } }
+    property bool interactive: false
+    property bool hovered: false
+    property bool pressed: false
 
-    // Oberer Glanzverlauf (subtil)
+    gradient: Gradient {
+        GradientStop {
+            position: 0.0
+            color: root.glass ? Theme.glassFillTop
+                 : (root.hovered ? Theme.surfaceHover : Theme.surfaceGrouped)
+        }
+        GradientStop {
+            position: 1.0
+            color: root.glass ? Theme.glassFillBottom
+                 : (root.hovered ? Theme.surfaceHover : Theme.surfaceGrouped)
+        }
+    }
+    border.color: root.glass
+        ? (root.hovered ? Theme.hairlineStrong : Theme.glassBorder)
+        : (root.hovered ? Theme.hairlineStrong : Theme.hairlineEffective)
+    border.width: 1
+    scale: root.interactive && root.pressed ? 0.985 : 1.0
+
+    Behavior on border.color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
+    Behavior on scale {
+        SpringAnimation {
+            spring: Theme.springPress
+            damping: Theme.springPressDamping
+            epsilon: Theme.springEpsilon
+        }
+    }
+
+    // Oberer Glanzverlauf (subtil, verstärkt bei Glass-Karten)
     Rectangle {
         anchors.fill: parent
         radius: parent.radius
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.glassRim }
-            GradientStop { position: 0.18; color: "transparent" }
+            GradientStop { position: 0.28; color: "transparent" }
         }
-        opacity: 0.35
+        opacity: root.glass ? (Theme.dark ? 0.16 : 0.45) : (Theme.dark ? 0.05 : 0.22)
     }
 
-    // Lichtkante oben (Specular Rim)
+    // Feine Lichtkante oben (Specular Rim)
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: Theme.radius
-        anchors.rightMargin: Theme.radius
+        anchors.leftMargin: Math.min(parent.radius, 22)
+        anchors.rightMargin: Math.min(parent.radius, 22)
         anchors.topMargin: 1
         height: 1
         color: Theme.glassSpecular
-        opacity: 0.7
+        opacity: root.glass ? (Theme.dark ? 0.55 : 0.85) : (Theme.dark ? 0.22 : 0.5)
     }
 
     default property alias content: col.data

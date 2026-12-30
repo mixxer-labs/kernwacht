@@ -37,16 +37,30 @@ def dir_size(path: Path) -> int:
     return total
 
 
-def dnf_cache_size() -> int:
-    """Größe des DNF5-Paketcache (kann ohne Root nicht immer lesbar sein)."""
+def package_cache_size() -> int:
+    """Größe des Paket-Caches der aktuellen Distribution (best effort ohne Root)."""
+    fam = distro_family()
+    if fam == "apt":
+        paths = (Path("/var/cache/apt/archives"),)
+    elif fam == "pacman":
+        paths = (Path("/var/cache/pacman/pkg"),)
+    elif fam == "zypper":
+        paths = (Path("/var/cache/zypp/packages"),)
+    else:
+        paths = (Path("/var/cache/libdnf5"), Path("/var/cache/dnf"))
     total = 0
-    for p in (Path("/var/cache/libdnf5"), Path("/var/cache/dnf")):
+    for p in paths:
         if p.exists():
             try:
                 total += dir_size(p)
             except OSError:
-                pass  # Bewusster Fallback: Größe nicht ermittelbar – Anzeige zeigt „–“ statt eines falschen Werts
+                pass
     return total
+
+
+def dnf_cache_size() -> int:
+    """Größe des DNF5-Paketcache (Rückwärtskompatibilität)."""
+    return package_cache_size()
 
 
 def parse_journal_size(text: str) -> int | None:
@@ -108,8 +122,9 @@ class CleanerService(QObject):
 
     def sizes(self) -> dict:
         items = []
-        if distro_family() == "dnf":
-            cache = dnf_cache_size()
+        fam = distro_family()
+        if fam in ("dnf", "apt", "pacman", "zypper"):
+            cache = package_cache_size()
             items.append({
                 "id": "dnf-cache", "name": "Paket-Cache",
                 "desc": "Heruntergeladene App- und Systemdateien, die nicht mehr benötigt werden.",

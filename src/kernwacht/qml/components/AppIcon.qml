@@ -45,12 +45,12 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: Math.max(8, root.iconSize * 0.28)
+        radius: Math.max(9, root.iconSize * 0.28)
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.lighter(root._badgeColor, 1.18) }
-            GradientStop { position: 1.0; color: root._badgeColor }
+            GradientStop { position: 0.0; color: Qt.lighter(root._badgeColor, 1.20) }
+            GradientStop { position: 1.0; color: Qt.darker(root._badgeColor, 1.06) }
         }
-        border.color: Theme.glassBorder
+        border.color: Qt.rgba(1, 1, 1, 0.22)
         border.width: 1
         visible: img.status !== Image.Ready
 
@@ -62,14 +62,14 @@ Item {
             anchors.rightMargin: 6
             anchors.topMargin: 1
             height: 1
-            color: Theme.glassRim
+            color: Qt.rgba(1, 1, 1, 0.38)
         }
         Text {
             anchors.centerIn: parent
             text: root._initials
             font.family: Theme.fontFamily
             font.pixelSize: Math.round(Math.max(12, root.iconSize * 0.38) * Theme.fontScale)
-            font.weight: Font.DemiBold
+            font.weight: Font.Bold
             color: "#FFFFFF"
         }
     }

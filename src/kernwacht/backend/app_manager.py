@@ -639,7 +639,7 @@ class AppManagerService(QObject):
                 "data_paths": [],
             })
             apps.append(info)
-        # RPM-Zuordnung + Größen (gecacht, ohne 200+ Subprozesse)
+        # RPM-Zuordnung + Größen + Versionen (gecacht, ohne 200+ Subprozesse)
         self._load_pkg_sizes()
         rpm_ts = None
         try:
@@ -653,6 +653,8 @@ class AppManagerService(QObject):
                 if pkg:
                     a["pkg"] = pkg
                     a["size_kb"] = self._pkg_sizes.get(pkg)
+                    if not a.get("version") and hasattr(self, "_pkg_versions"):
+                        a["version"] = self._pkg_versions.get(pkg, "")
             safety, safety_reason = classify_app_safety(a)
             a["safety"] = safety
             a["safety_reason"] = safety_reason
@@ -677,17 +679,20 @@ class AppManagerService(QObject):
             if self._pkg_sizes_ready:
                 return
             self._pkg_sizes_ready = True
+            self._pkg_versions: dict[str, str] = {}
             try:
-                r = run(["rpm", "-qa", "--qf", "%{NAME}\t%{SIZE}\n"], timeout=120)
+                r = run(["rpm", "-qa", "--qf", "%{NAME}\t%{SIZE}\t%{VERSION}\n"], timeout=120)
                 for line in r.stdout.splitlines():
                     f = line.split("\t")
-                    if len(f) == 2:
+                    if len(f) >= 2:
                         try:
                             self._pkg_sizes[f[0]] = int(f[1]) // 1024
                         except ValueError:
-                            pass  # Bewusster Fallback: optionale Quelle ohne Ergebnis – Suche/Scan läuft mit den übrigen Quellen weiter
+                            pass
+                        if len(f) >= 3 and f[2].strip():
+                            self._pkg_versions[f[0]] = f[2].strip()
             except Exception:  # noqa: BLE001
-                pass  # Bewusster Fallback: optionale Quelle ohne Ergebnis – Suche/Scan läuft mit den übrigen Quellen weiter
+                pass
 
     def _pkg_of_file(self, path: str, rpm_ts=None) -> str | None:
         if rpm_ts is not None:

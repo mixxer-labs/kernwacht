@@ -145,7 +145,7 @@ ColumnLayout {
         killDialog.open()
     }
 
-    // ------------------------------------------------------------ Kopf
+    // ------------------------------------------------------------ Kopf (einheitlich)
     RowLayout {
         Layout.fillWidth: true
         Layout.topMargin: 16
@@ -156,13 +156,14 @@ ColumnLayout {
             Text {
                 text: "Task-Manager"
                 font.family: Theme.fontFamily
-                font.pixelSize: Math.round(20 * Theme.fontScale)
-                font.weight: Font.DemiBold
+                font.pixelSize: Math.round(22 * Theme.fontScale)
+                font.weight: Font.Bold
                 color: Theme.textPrimary
             }
             Text {
                 text: root.hasData
-                    ? root.userGroups.length + " Apps geöffnet · " + root.procs.length + " Prozesse laufen"
+                    ? (root.userGroups.length === 1 ? "1 App geöffnet" : root.userGroups.length + " Apps geöffnet")
+                        + " · " + root.procs.length + (root.procs.length === 1 ? " Prozess läuft" : " Prozesse laufen")
                     : "Wird geladen …"
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.round(12 * Theme.fontScale)
@@ -466,12 +467,12 @@ ColumnLayout {
                         text: "Geöffnete Apps"
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(15 * Theme.fontScale)
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: root.userGroups.length + " Apps"
+                        text: root.userGroups.length === 1 ? "1 App" : root.userGroups.length + " Apps"
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -571,7 +572,15 @@ ColumnLayout {
                 implicitHeight: 58
                 radius: Theme.radiusSmall
                 color: rowMa.containsMouse ? Theme.surfaceHover : "transparent"
-                Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSpring } }
+                scale: rowMa.pressed ? 0.99 : 1.0
+                Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
+                Behavior on scale {
+                    SpringAnimation {
+                        spring: Theme.springPress
+                        damping: Theme.springPressDamping
+                        epsilon: Theme.springEpsilon
+                    }
+                }
 
                 RowLayout {
                     z: 2

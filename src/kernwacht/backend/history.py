@@ -1,4 +1,4 @@
-"""Update-Verlauf: dnf5-Historie + eigene Ereignis-Logs (updates.jsonl)."""
+"""Update-Verlauf: System-Paketmanager (DNF5, apt, pacman) + eigene Ereignis-Logs."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from .util import UPDATE_LOG, run
+from .util import UPDATE_LOG, distro_family, run, system_pm_label
 
 HOME = Path.home()
 
@@ -51,7 +51,52 @@ def parse_dnf5_history(text: str) -> list[dict]:
     return items
 
 
-def read_own_log(limit: int = 50) -> list[dict]:
+def parse_apt_history(text: str) -> list[dict]:
+    """Zerlegt /var/log/apt/history.log in Transaktionen (Debian/Ubuntu)."""
+    items = []
+    block: dict[str, str] = {}
+    for line in (text or "").splitlines() + [""]:
+        s = line.strip()
+        if not s:
+            if block.get("Start-Date") and block.get("Commandline"):
+                cmd = block["Commandline"]
+                action = "Upgrade" if "upgrade" in cmd.lower() else (
+                    "Remove" if any(w in cmd.lower() for w in ("remove", "purge")) else "Install")
+                pkgs = block.get(action, "")
+                count = len([p for p in pkgs.split("),") if p.strip()]) if pkgs else 0
+                items.append({
+                    "date": block["Start-Date"],
+                    "action": action,
+                    "detail": cmd[:120],
+                    "count": count,
+                })
+            block = {}
+            continue
+        if ":" in s:
+            k, _, v = s.partition(":")
+            block[k.strip()] = v.strip()
+    return list(reversed(items))
+
+
+def parse_pacman_history(text: str) -> list[dict]:
+    """Zerlegt /var/log/pacman.log in Transaktionen (Arch Linux)."""
+    items = []
+    pat = re.compile(r"^\[(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})[^\]]*\]\s+\[ALPM\]\s+(upgraded|installed|removed)\s+(.+)$")
+    for line in (text or "").splitlines():
+        m = pat.match(line.strip())
+        if not m:
+            continue
+        verb = {"upgraded": "Upgrade", "installed": "Install", "removed": "Erase"}[m.group(3)]
+        items.append({
+            "date": f"{m.group(1)} {m.group(2)}",
+            "action": verb,
+            "detail": m.group(4).strip()[:120],
+            "count": 1,
+        })
+    return list(reversed(items))
+
+
+def read_own_log(limit: int = 80) -> list[dict]:
     out = []
     try:
         lines = UPDATE_LOG.read_text(encoding="utf-8").splitlines()
@@ -61,7 +106,7 @@ def read_own_log(limit: int = 50) -> list[dict]:
             except ValueError:
                 continue
     except OSError:
-        pass  # Bewusster Fallback: System-Verlauf nicht lesbar – nur die eigenen Einträge werden gezeigt
+        pass
     return out
 
 
@@ -71,6 +116,7 @@ _DNF_ACTION_TITLES = {
     "Upgrade": "Updates installiert",
     "U": "Updates installiert",
     "Erase": "Pakete entfernt",
+    "Remove": "Pakete entfernt",
     "E": "Pakete entfernt",
     "Reinstall": "Pakete neu installiert",
     "R": "Pakete neu installiert",
@@ -87,7 +133,7 @@ _OWN_LOG_TITLES = {
     "flatpak_unused": "Verwaiste Flatpak-Laufzeiten entfernt",
     "flatpak_uninstall": "Flatpak-App entfernt",
     "flatpak_install": "Flatpak-App installiert",
-    "dnf-install": "Fedora-Paket installiert",
+    "dnf-install": "Systempaket installiert",
     "service-restart": "Systemdienst neu gestartet",
     "rm": "App-Reste entfernt",
     "Aufräumen": "Unbenutzte Pakete entfernt",
@@ -107,36 +153,50 @@ class HistoryService(QObject):
         task.start()
 
     def timeline(self) -> list[dict]:
-        """Vereinigte Timeline (neueste zuerst)."""
+        """Vereinigte Timeline über alle Paketmanager (neueste zuerst)."""
         events = []
+        fam = distro_family()
+        pm_txs: list[dict] = []
         try:
-            r = run(["dnf5", "history", "list"], timeout=60)
-            if r.returncode == 0:
-                for tx in parse_dnf5_history(r.stdout)[:30]:
-                    ts = self._parse_date(tx["date"])
-                    disp_date = datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M") if ts else tx["date"]
-                    action = tx["action"]
-                    title = _DNF_ACTION_TITLES.get(action)
-                    if not title:
-                        codes = [c.strip() for c in action.split(",") if c.strip()]
-                        if "U" in codes:
-                            title = "Systempakete aktualisiert"
-                        elif "I" in codes:
-                            title = "Pakete installiert"
-                        elif "E" in codes:
-                            title = "Pakete entfernt"
-                        else:
-                            title = f"Aktion: {action}"
-                    events.append({
-                        "ts": ts,
-                        "date": disp_date,
-                        "kind": "System",
-                        "title": title,
-                        "count": tx.get("count", 0),
-                        "detail": tx["detail"][:120],
-                    })
+            if fam == "apt":
+                p = Path("/var/log/apt/history.log")
+                if p.is_file():
+                    pm_txs = parse_apt_history(p.read_text(encoding="utf-8", errors="replace"))[:40]
+            elif fam == "pacman":
+                p = Path("/var/log/pacman.log")
+                if p.is_file():
+                    pm_txs = parse_pacman_history(p.read_text(encoding="utf-8", errors="replace"))[:40]
+            elif fam == "dnf":
+                r = run(["dnf5", "history", "list"], timeout=60)
+                if r.returncode == 0:
+                    pm_txs = parse_dnf5_history(r.stdout)[:40]
         except Exception:  # noqa: BLE001
-            pass  # Bewusster Fallback: System-Verlauf nicht lesbar – nur die eigenen Einträge werden gezeigt
+            pm_txs = []
+
+        for tx in pm_txs:
+            ts = self._parse_date(tx["date"])
+            disp_date = datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M") if ts else tx["date"]
+            action = tx["action"]
+            title = _DNF_ACTION_TITLES.get(action)
+            if not title:
+                codes = [c.strip() for c in action.split(",") if c.strip()]
+                if "U" in codes:
+                    title = "Systempakete aktualisiert"
+                elif "I" in codes:
+                    title = "Pakete installiert"
+                elif "E" in codes:
+                    title = "Pakete entfernt"
+                else:
+                    title = f"Aktion: {action}"
+            events.append({
+                "ts": ts,
+                "date": disp_date,
+                "kind": system_pm_label(),
+                "source_type": "system",
+                "title": title,
+                "count": tx.get("count", 0),
+                "detail": tx["detail"][:120],
+            })
         for e in read_own_log():
             ts = e.get("ts", 0)
             src = e.get("source", "Unbekannt")
@@ -145,12 +205,13 @@ class HistoryService(QObject):
                 "ts": ts,
                 "date": datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M") if ts else "–",
                 "kind": "Kernwacht",
+                "source_type": "kernwacht",
                 "title": title,
                 "count": e.get("count", 0),
                 "detail": e.get("detail", ""),
             })
         events.sort(key=lambda e: -(e.get("ts") or 0))
-        return events[:60]
+        return events[:100]
 
     @staticmethod
     def _parse_date(s: str) -> int:

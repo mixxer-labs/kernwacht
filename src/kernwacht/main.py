@@ -32,7 +32,8 @@ from .backend.privileged_helper import (PrivilegedRunner, current_username,
 from .backend.self_update import AppUpdateService
 from .backend.settings import SettingsService
 from .backend.updater import UpdaterService
-from .backend.util import distro_family, distro_pretty_name
+from .backend import version_pins
+from .backend.util import distro_family, distro_pretty_name, short_distro_name, system_pm_label
 
 
 def _polkit_policy_present() -> bool:
@@ -55,6 +56,7 @@ class Backend(QObject):
     iconsReadyChanged = Signal()
     iconRevisionChanged = Signal()
     operationBusyChanged = Signal()
+    pinsChanged = Signal()
     navigateRequested = Signal(int)   # View-Wechsel durch UI-Aktionen (z. B. Insight-Karten)
 
     # Dienste als QML-Properties sichtbar machen (Attribute allein
@@ -73,6 +75,11 @@ class Backend(QObject):
     appUpdate = Property("QObject*", lambda self: self._appupd, constant=True)
     distroName = Property(str, lambda self: getattr(self, "_distro_name", "Linux"),
                           constant=True)
+    distroShortName = Property(str, lambda self: getattr(self, "_distro_short_name", "Linux"),
+                               constant=True)
+    systemPmLabel = Property(str, lambda self: getattr(self, "_system_pm_label", "System"),
+                             constant=True)
+    pinsState = Property("QVariant", lambda self: version_pins.load_pins(), notify=pinsChanged)
     insightsList = Property("QVariantList", lambda self: self._insights, notify=insightsChanged)
     reclaimableList = Property("QVariantList", lambda self: self._reclaimable, notify=insightsChanged)
     polkitInstalled = Property(bool, lambda self: _polkit_policy_present(), notify=polkitStateChanged)
@@ -104,8 +111,12 @@ class Backend(QObject):
         self._appupd = AppUpdateService(self)
         try:
             self._distro_name = distro_pretty_name() or "Linux"
+            self._distro_short_name = short_distro_name() or "Linux"
+            self._system_pm_label = system_pm_label() or "System"
         except Exception:  # noqa: BLE001 – Anzeige darf nie abstürzen
             self._distro_name = "Linux"
+            self._distro_short_name = "Linux"
+            self._system_pm_label = "System"
         self._insights: list = []
         self._reclaimable: list = []
         self._preview_task = None
@@ -216,12 +227,6 @@ class Backend(QObject):
         url = ""
         try:
             path = icon_provider.resolve_icon(name or "", dark=bool(dark))
-            if not path:
-                for generic in ("application-x-executable", "application-x-addon",
-                                "package-x-generic"):
-                    path = icon_provider.resolve_icon(generic, dark=bool(dark))
-                    if path:
-                        break
             if path:
                 url = QUrl.fromLocalFile(path).toString()
         except Exception:  # noqa: BLE001
@@ -307,11 +312,75 @@ class Backend(QObject):
     @Slot(result=bool)
     def copyDiagnostics(self) -> bool:
         """Kopiert den Diagnose-Text in die Zwischenablage."""
+        return self.copyText(self.diagnosticsText())
+
+    @Slot(str, result=bool)
+    def copyText(self, text: str) -> bool:
+        """Kopiert beliebigen Text sicher in die Zwischenablage."""
         try:
-            QGuiApplication.clipboard().setText(self.diagnosticsText())
+            QGuiApplication.clipboard().setText(str(text or ""))
             return True
         except Exception:  # noqa: BLE001
             return False
+
+    @Slot(result=str)
+    def polkitInstallCommand(self) -> str:
+        """Liefert den exakten sudo-Befehl zur Einrichtung von Helper & Polkit."""
+        return (
+            "sudo install -m 0755 ~/.local/share/kernwacht/kernwacht-helper /usr/libexec/kernwacht-helper && "
+            "sudo install -m 0755 ~/.local/share/kernwacht/kernwacht-helper-update /usr/libexec/kernwacht-helper-update && "
+            "sudo install -m 0755 ~/.local/share/kernwacht/kernwacht-helper-manage /usr/libexec/kernwacht-helper-manage && "
+            "sudo install -m 0755 ~/.local/share/kernwacht/kernwacht-helper-configure /usr/libexec/kernwacht-helper-configure && "
+            "sudo install -m 0644 ~/.local/share/kernwacht/org.kernwacht.policy /usr/share/polkit-1/actions/org.kernwacht.policy"
+        )
+
+    @Slot(str, result=bool)
+    def openPath(self, path: str) -> bool:
+        """Öffnet einen lokalen Ordner sicher im Dateimanager."""
+        try:
+            p = Path(str(path or "")).expanduser()
+            if not p.exists():
+                return False
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
+        except Exception:  # noqa: BLE001
+            return False
+
+    # --- Versionsverwaltung (Überspringen / Einfrieren) --------------------
+    @Slot(str, str, str, result=bool)
+    def skipUpdateVersion(self, key: str, version: str, label: str = "") -> bool:
+        if not str(key or "").strip():
+            return False
+        version_pins.skip_version(key, version, label)
+        self.pinsChanged.emit()
+        return True
+
+    @Slot(str, str, result=bool)
+    def holdUpdateItem(self, key: str, label: str = "") -> bool:
+        if not str(key or "").strip():
+            return False
+        version_pins.hold_item(key, label)
+        self.pinsChanged.emit()
+        return True
+
+    @Slot(str, result=bool)
+    def unpinUpdateItem(self, key: str) -> bool:
+        if not str(key or "").strip():
+            return False
+        version_pins.unpin_item(key)
+        self.pinsChanged.emit()
+        return True
+
+    @Slot(result="QVariantList")
+    def pinnedEntries(self):
+        pins = version_pins.load_pins()
+        out = []
+        for key, label in sorted(pins.get("held", {}).items()):
+            out.append({"key": key, "label": label or key, "version": "", "reason": "held"})
+        for key, ver in sorted(pins.get("skipped", {}).items()):
+            out.append({"key": key, "label": key, "version": ver, "reason": "skipped"})
+        return out
 
     # --- QML-Helfer --------------------------------------------------------
     @Slot(result="QVariantList")

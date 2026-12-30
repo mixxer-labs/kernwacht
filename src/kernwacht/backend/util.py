@@ -174,6 +174,13 @@ def distro_pretty_name() -> str:
     return _read_os_release().get("PRETTY_NAME") or "Linux"
 
 
+def short_distro_name() -> str:
+    """Kurzer, sauberer Distributionsname ohne Klammer-Zusätze (für Seitenleiste)."""
+    raw = distro_pretty_name()
+    short = re.sub(r"\s*\([^)]*\)\s*", " ", raw).strip()
+    return short or raw or "Linux"
+
+
 def system_pm_label() -> str:
     """Freundlicher Name der Paketquelle für Fehlermeldungen."""
     return PM_LABELS.get(distro_family(), "deinem System")

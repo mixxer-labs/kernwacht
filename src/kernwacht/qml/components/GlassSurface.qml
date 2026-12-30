@@ -5,8 +5,6 @@ import Kernwacht
 
 // Echte Liquid-Glass-Fläche (Qt 6): Hintergrund-Unschärfe über
 // ShaderEffectSource + MultiEffect (blurMax konstant 32, niemals animiert).
-// Ohne backgroundItem (z. B. in langen Listen) bleibt es beim performanten
-// transluzenten Fill mit Specular-Rim – dort ist Live-Blur zu teuer.
 Item {
     id: root
     property Item backgroundItem: null
@@ -16,11 +14,11 @@ Item {
 
     implicitWidth: contentCol.implicitWidth + contentMargins * 2
     implicitHeight: contentCol.implicitHeight + contentMargins * 2
+    clip: true
 
-    // Wichtig für sauberes Schließen: Quelle abkoppeln, bevor Qt Objekte löscht.
+    // Quelle abkoppeln, bevor Qt Objekte löscht.
     Component.onDestruction: capture.sourceItem = null
 
-    // Maske für die abgerundeten Ecken des Blur-Ergebnisses
     Rectangle {
         id: maskRect
         anchors.fill: parent
@@ -33,10 +31,11 @@ Item {
         id: capture
         anchors.fill: parent
         visible: false
-        live: root.backgroundItem !== null
+        live: root.backgroundItem !== null && !Theme.reduceTransparency
         sourceItem: root.backgroundItem
         sourceRect: {
-            if (!root.backgroundItem) return Qt.rect(0, 0, 0, 0)
+            if (!root.backgroundItem || width <= 0 || height <= 0)
+                return Qt.rect(0, 0, 0, 0)
             var p = root.mapToItem(root.backgroundItem, 0, 0)
             return Qt.rect(p.x, p.y, root.width, root.height)
         }
@@ -44,7 +43,7 @@ Item {
 
     MultiEffect {
         anchors.fill: parent
-        visible: root.backgroundItem !== null
+        visible: root.backgroundItem !== null && !Theme.reduceTransparency
         source: capture
         autoPaddingEnabled: false
         blurEnabled: !Theme.reduceTransparency
@@ -70,11 +69,12 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: root.radius
-        anchors.rightMargin: root.radius
+        anchors.leftMargin: Math.min(root.radius, 22)
+        anchors.rightMargin: Math.min(root.radius, 22)
         anchors.topMargin: 1
         height: 1
         color: Theme.glassSpecular
+        opacity: Theme.dark ? 0.65 : 0.9
     }
 
     default property alias content: contentCol.data

@@ -58,6 +58,9 @@ Rectangle {
             padding: 0
             Accessible.name: root.label.length > 0 ? root.label : root.placeholderText
             onTextChanged: root.textEdited(text)
+            Keys.onEscapePressed: {
+                if (text.length > 0) text = ""
+            }
         }
 
         Rectangle {

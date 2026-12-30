@@ -18,7 +18,8 @@ ColumnLayout {
     property string storeQuery: ""
     property string installingAppId: ""
     property string search: ""
-    property string filter: "Alle"           // Alle | Update verfügbar
+    property string filter: "Alle"           // Alle | Update verfügbar | Flatpak | System | Lokal
+    property string sortMode: "name"         // name | size | updates
     property bool showSystemComponents: false
     property bool selectMode: false
     property var selectedIds: ({})
@@ -61,21 +62,46 @@ ColumnLayout {
         return out
     }
 
-    readonly property var filtered: {
+    readonly property var baseVisibleApps: {
         var list = root.toArr(root.allApps).slice()
         if (!root.showSystemComponents)
             list = list.filter(function (a) { return !a.system_component })
+        return list
+    }
+    readonly property int updateAppCount: root.baseVisibleApps.filter(function (a) { return root.hasUpdate(a) }).length
+    readonly property int flatpakAppCount: root.baseVisibleApps.filter(function (a) { return a.source === "Flatpak" }).length
+    readonly property int systemAppCount: root.baseVisibleApps.filter(function (a) { return a.source === "Systempaket" }).length
+    readonly property int localAppCount: root.baseVisibleApps.filter(function (a) { return a.source === "Lokal" }).length
+
+    readonly property var filtered: {
+        var list = root.baseVisibleApps.slice()
         if (filter === "Update verfügbar")
             list = list.filter(function (a) { return root.hasUpdate(a) })
+        else if (filter === "Flatpak")
+            list = list.filter(function (a) { return a.source === "Flatpak" })
+        else if (filter === "System")
+            list = list.filter(function (a) { return a.source === "Systempaket" })
+        else if (filter === "Lokal")
+            list = list.filter(function (a) { return a.source === "Lokal" })
         if (search.length > 1) {
             var q = search.toLowerCase()
             list = list.filter(function (a) {
                 return a.name.toLowerCase().indexOf(q) >= 0
                     || (a.comment || "").toLowerCase().indexOf(q) >= 0
                     || (a.generic_name || "").toLowerCase().indexOf(q) >= 0
+                    || (a.version || "").toLowerCase().indexOf(q) >= 0
             })
         }
-        list.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1 })
+        list.sort(function (a, b) {
+            if (root.sortMode === "size")
+                return (b.size_kb || 0) - (a.size_kb || 0)
+            if (root.sortMode === "updates") {
+                var ua = root.hasUpdate(a) ? 0 : 1
+                var ub = root.hasUpdate(b) ? 0 : 1
+                if (ua !== ub) return ua - ub
+            }
+            return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1
+        })
         return list
     }
 
@@ -218,17 +244,37 @@ ColumnLayout {
         return b + " B"
     }
 
-    // ------------------------------------------------------------ Kopf
+    // ------------------------------------------------------------ Kopf (einheitlich)
     RowLayout {
         Layout.fillWidth: true
+        Layout.topMargin: 16
         spacing: 10
 
+        ColumnLayout {
+            spacing: 1
+            Text {
+                text: "Apps"
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(22 * Theme.fontScale)
+                font.weight: Font.Bold
+                color: Theme.textPrimary
+            }
+            Text {
+                text: root.mode === "discover"
+                    ? "Neue Programme aus Flathub & " + (backend && backend.systemPmLabel ? backend.systemPmLabel : "System") + "-Quellen"
+                    : root.baseVisibleApps.length + (root.baseVisibleApps.length === 1 ? " App installiert" : " Apps installiert")
+                        + (root.updateAppCount > 0 ? " · " + root.updateAppCount + " mit Update" : "")
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(12 * Theme.fontScale)
+                color: Theme.textSecondary
+            }
+        }
+        Item { Layout.fillWidth: true }
         SegmentedControl {
             model: ["Installiert", "Entdecken"]
             currentIndex: root.mode === "discover" ? 1 : 0
             onSelected: (i) => root.mode = i === 1 ? "discover" : "installed"
         }
-        Item { Layout.fillWidth: true }
         PillButton {
             visible: root.mode === "installed"
             text: root.selectMode ? "Fertig" : "Auswählen"
@@ -260,26 +306,66 @@ ColumnLayout {
             AppleSearchField {
                 id: searchField
                 Layout.fillWidth: true
-                Layout.maximumWidth: 360
+                Layout.maximumWidth: 320
                 label: "Installierte Apps filtern"
-                placeholderText: "Installierte Apps durchsuchen …"
+                placeholderText: "Apps oder Versionen suchen …"
                 onTextEdited: (t) => root.search = t
             }
             Item { Layout.fillWidth: true }
             PillButton {
+                text: "Name"
+                selected: root.sortMode === "name"
+                onClicked: root.sortMode = "name"
+            }
+            PillButton {
+                text: "Größe"
+                selected: root.sortMode === "size"
+                onClicked: root.sortMode = "size"
+            }
+            PillButton {
+                text: root.showSystemComponents ? "System ausblenden" : "System anzeigen"
+                selected: root.showSystemComponents
+                onClicked: root.showSystemComponents = !root.showSystemComponents
+            }
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
+            PillButton {
                 text: "Alle"
+                count: root.baseVisibleApps.length
                 selected: root.filter === "Alle"
                 onClicked: root.filter = "Alle"
             }
             PillButton {
+                visible: root.updateAppCount > 0 || root.filter === "Update verfügbar"
                 text: "Update verfügbar"
+                dotColor: Theme.accent
+                count: root.updateAppCount
                 selected: root.filter === "Update verfügbar"
                 onClicked: root.filter = "Update verfügbar"
             }
             PillButton {
-                text: root.showSystemComponents ? "Systemkomponenten ausblenden" : "Systemkomponenten anzeigen"
-                selected: root.showSystemComponents
-                onClicked: root.showSystemComponents = !root.showSystemComponents
+                visible: root.flatpakAppCount > 0
+                text: "Flatpak"
+                count: root.flatpakAppCount
+                selected: root.filter === "Flatpak"
+                onClicked: root.filter = "Flatpak"
+            }
+            PillButton {
+                visible: root.systemAppCount > 0
+                text: "System"
+                count: root.systemAppCount
+                selected: root.filter === "System"
+                onClicked: root.filter = "System"
+            }
+            PillButton {
+                visible: root.localAppCount > 0
+                text: "Lokal"
+                count: root.localAppCount
+                selected: root.filter === "Lokal"
+                onClicked: root.filter = "Lokal"
             }
         }
 
@@ -319,10 +405,12 @@ ColumnLayout {
                     radius: Theme.radius
                     color: isSelected ? Qt.alpha(Theme.accent, 0.15)
                          : cardMa.containsMouse ? Theme.surfaceHover : Theme.surfaceGrouped
-                    border.color: isSelected ? Theme.accent : Theme.hairlineEffective
+                    border.color: isSelected ? Theme.accent
+                                : (cardMa.containsMouse ? Theme.hairlineStrong : Theme.hairlineEffective)
                     border.width: 1
-                    scale: cardMa.pressed ? 0.985 : 1.0
-                    Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSpring } }
+                    scale: cardMa.pressed ? 0.975 : (cardMa.containsMouse ? 1.012 : 1.0)
+                    Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
+                    Behavior on border.color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
                     Behavior on scale {
                         SpringAnimation {
                             spring: Theme.springPress
@@ -447,10 +535,12 @@ ColumnLayout {
                                     Text {
                                         id: srcTxt
                                         anchors.centerIn: parent
-                                        text: modelData.source === "Flatpak" ? "App" : "System"
+                                        text: modelData.source === "Flatpak" ? "Flatpak"
+                                            : (modelData.source === "Lokal" ? "Lokal" : "System")
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Math.round(10 * Theme.fontScale)
-                                        color: Theme.textSecondary
+                                        color: modelData.source === "Flatpak" ? Theme.accent
+                                             : (modelData.source === "Lokal" ? Theme.teal : Theme.textSecondary)
                                     }
                                 }
                                 Text {
@@ -708,7 +798,9 @@ ColumnLayout {
                                 Text {
                                     id: srcBadgeTxt
                                     anchors.centerIn: parent
-                                    text: modelData.source === "Flatpak" ? "App" : "Aus Fedora-Quellen"
+                                    text: modelData.source === "Flatpak"
+                                        ? "Flatpak"
+                                        : ("Aus " + (backend && backend.systemPmLabel ? backend.systemPmLabel : "System") + "-Quellen")
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Math.round(10 * Theme.fontScale)
                                     color: Theme.textSecondary
@@ -847,7 +939,14 @@ ColumnLayout {
                 }
             }
             Text {
-                text: "Quelle: " + (root.detailApp ? (root.detailApp.source === "Flatpak" ? "App" : "System-App") : "")
+                text: "Quelle: " + (root.detailApp ? (root.detailApp.source === "Flatpak" ? "Flatpak" : (root.detailApp.source === "Lokal" ? "Lokale App" : "Systempaket")) : "")
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(12 * Theme.fontScale)
+                color: Theme.textSecondary
+            }
+            Text {
+                visible: !!(root.detailApp && root.detailApp.version && root.detailApp.version.length > 0)
+                text: "Version: " + (root.detailApp ? root.detailApp.version : "")
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary

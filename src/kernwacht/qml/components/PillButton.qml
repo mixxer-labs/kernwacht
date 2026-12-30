@@ -2,25 +2,37 @@ import QtQuick
 import QtQuick.Layouts
 import Kernwacht
 
-// Dezente Pill (Filter, Toggle, Segment) – selected-Zustand mit Akzent.
-// Zugänglich: Tastatur (Tab + Leertaste/Enter), Fokus-Ring, Screenreader-Name.
+// Schlanke Pill (Filter, Toggle, Chip) – mit optionalem Zähl-Badge & bouncy Feedback.
 Item {
     id: root
     property string text: ""
     property bool selected: false
     property color dotColor: "transparent"
+    property int count: -1
+    property bool showFocusRing: false
+    property bool _fromMouse: false
     readonly property bool hasDot: dotColor.a > 0.01
     signal clicked()
 
-    implicitWidth: contentRow.implicitWidth + 28
-    implicitHeight: 36
-    scale: ma.pressed && root.enabled ? 0.96 : 1.0
-    Behavior on scale { SpringAnimation { spring: Theme.springPress; damping: Theme.springPressDamping; epsilon: Theme.springEpsilon } }
-    focus: true
+    implicitWidth: contentRow.implicitWidth + 26
+    implicitHeight: 34
+    scale: !root.enabled ? 1.0
+         : (ma.pressed ? 0.93 : (ma.containsMouse ? 1.03 : 1.0))
+    Behavior on scale {
+        SpringAnimation {
+            spring: Theme.springPress
+            damping: Theme.springPressDamping
+            epsilon: Theme.springEpsilon
+        }
+    }
     activeFocusOnTab: root.enabled
     Accessible.role: Accessible.Button
     Accessible.name: root.text
     Accessible.checked: root.selected
+    onActiveFocusChanged: {
+        showFocusRing = activeFocus && !_fromMouse
+        if (!activeFocus) _fromMouse = false
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -29,7 +41,7 @@ Item {
         color: "transparent"
         border.color: Theme.accent
         border.width: 2
-        visible: root.activeFocus
+        visible: root.activeFocus && root.showFocusRing
     }
 
     Rectangle {
@@ -38,10 +50,11 @@ Item {
         radius: height / 2
         color: root.selected ? Theme.accent
              : ma.containsMouse && root.enabled ? Theme.surfaceHover : Theme.surfaceGrouped
-        border.color: root.selected ? Theme.accent : Theme.hairlineEffective
+        border.color: root.selected ? Qt.lighter(Theme.accent, 1.15)
+                    : (ma.containsMouse && root.enabled ? Theme.hairlineStrong : Theme.hairlineEffective)
         border.width: 1
-        Behavior on color { ColorAnimation { duration: Theme.animMs; easing.type: Easing.OutCubic } }
-        Behavior on border.color { ColorAnimation { duration: Theme.animMs; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
+        Behavior on border.color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
     }
 
     RowLayout {
@@ -51,9 +64,7 @@ Item {
 
         Rectangle {
             visible: root.hasDot
-            width: 7
-            height: 7
-            radius: 3.5
+            width: 7; height: 7; radius: 3.5
             color: root.selected ? Theme.accentText : root.dotColor
             Layout.alignment: Qt.AlignVCenter
         }
@@ -62,9 +73,27 @@ Item {
             id: label
             text: root.text
             font.family: Theme.fontFamily
-            font.pixelSize: Math.round(13 * Theme.fontScale)
+            font.pixelSize: Math.round(12.5 * Theme.fontScale)
+            font.weight: root.selected ? Font.DemiBold : Font.Medium
             color: root.selected ? Theme.accentText
-                 : root.enabled ? Theme.text : Theme.subtext
+                 : root.enabled ? Theme.textPrimary : Theme.textSecondary
+        }
+
+        Rectangle {
+            visible: root.count >= 0
+            implicitWidth: Math.max(18, cntLbl.implicitWidth + 9)
+            implicitHeight: 17
+            radius: 8.5
+            color: root.selected ? Qt.rgba(1, 1, 1, 0.24) : Theme.surfaceHover
+            Text {
+                id: cntLbl
+                anchors.centerIn: parent
+                text: String(root.count)
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                font.weight: Font.DemiBold
+                color: root.selected ? "#FFFFFF" : Theme.textSecondary
+            }
         }
     }
 
@@ -75,7 +104,7 @@ Item {
         enabled: root.enabled
         cursorShape: Qt.PointingHandCursor
         onClicked: {
-            root.forceActiveFocus()
+            root.showFocusRing = false
             root.clicked()
         }
     }

@@ -74,6 +74,15 @@ class SettingsService(QObject):
         if key in ("auto_check", "interval", "background_interval"):
             self.apply_background_check()
 
+    @Slot()
+    def reset_defaults(self) -> None:
+        """Setzt alle Oberflächeneinstellungen sicher auf Standardwerte zurück."""
+        keep_welcome = bool(self._cfg.get("seen_welcome", False))
+        self._cfg = {**_DEFAULTS, "seen_welcome": keep_welcome}
+        save_json(CONFIG_FILE, self._cfg)
+        self.changed.emit()
+        self.apply_background_check()
+
     @property
     def refresh_ms(self) -> int:
         return REFRESH_RATES.get(self._cfg.get("refresh", "standard"), 1500)

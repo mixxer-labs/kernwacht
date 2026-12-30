@@ -4,6 +4,40 @@
 
 Noch keine Änderungen.
 
+## 4.0.0 – 2026-12-30
+
+Massives Design-, Animations- und Funktions-Upgrade: echtes Liquid Glass im
+Dunkelmodus, federnde Übergänge überall und zentrale Versionsverwaltung.
+
+- **Liquid Glass repariert (Dunkelmodus):** Alle Glas-Karten, die Seitenleiste,
+  Dialoge, Menüs, Toasts und die aktive Navigations-Linse nutzen jetzt korrekte
+  normalisierte Farbwerte statt überstrahlter Weißflächen – deutlich besserer
+  Kontrast und edle Tiefenwirkung in Hell- und Dunkelmodus.
+- **Saubere Seitenleiste & Fokus-Logik:** Die Seitenleiste schneidet lange
+  Distributionsnamen sauber ab (`short_distro_name`), überlappt niemals den
+  Inhalt, und Fokus-Ringe erscheinen nur noch bei Tastatur-Navigation.
+- **Schlanker & butterweich animiert:** Einheitliche Kopfzeilen in allen vier
+  Bereichen, federnde Spring-Physik auf Buttons, Karten, Switches, Checkboxen,
+  Filter-Chips, Navigations-Linse, Dialogen und Toasts; weichere Bezier-Sparkline
+  im Task-Manager sowie exakte Linsen-Breite in `SegmentedControl`.
+- **Update-Steuerung & Versionsverwaltung:** Einzelne Update-Versionen lassen
+  sich überspringen oder Apps dauerhaft pausieren (`pinned.json`, ohne Root) –
+  mit eigenem Bereich zum Wiederaktivieren. Dazu Kategorie-Filter-Chips, Suche,
+  „Nur Sicherheit installieren“ und „Übersicht kopieren“.
+- **Erweiterte Quellen & Verlauf:** Unterstützung für `pipx` (automatisch) und
+  `snap` (Prüfung mit Update-Hinweis); durchsuch- und filterbarer Update-Verlauf
+  inklusive `apt`- und `pacman`-Logs sowie Kopier-Button.
+- **Apps, Task-Manager & Systempflege:** Versionsanzeige, Quellen-Filter-Chips
+  und Sortierung nach Name/Größe in Apps; dekodierte systemd-App-Namen (`\x2d`)
+  und weniger Rauschen in „Geöffnete Apps“; bunte Monogramm-Badges statt grauer
+  Platzhalter-Icons; Distributions-übergreifendes Aufräumen (`apt`/`pacman`/
+  `zypper`/`dnf`), Top-Caches mit „Öffnen“-Button, `powerprofilesctl`-Fallback,
+  1-Klick-Polkit-Befehl kopieren und „Standardwerte“ zurücksetzen.
+- **Fehler behoben:** Selbst-Überdeckung von `busy` im Update-Hauptbutton
+  beseitigt, QML-Bool-Warnungen entfernt und deutsche Pluralformen korrigiert.
+- **Tastaturkürzel:** Zusätzlich `Strg+R` / `F5` (aktuelle Ansicht aktualisieren)
+  und `Esc` (Suche leeren).
+
 ## 3.1.0 – 2026-12-30
 
 UI-Feinheiten und eine ruhigere Oberfläche beim ersten Laden.

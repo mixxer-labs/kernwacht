@@ -28,7 +28,7 @@ from .standalone import (valid_antigravity_build,
 from .privileged_helper import PrivilegedRunner
 from .util import (HOME, append_update_log, distro_family, tool_binary,
                    valid_cargo_crate,
-                   valid_npm_package, valid_rustup_target)
+                   valid_npm_package, valid_pkg_name, valid_rustup_target)
 
 # Freundliche Beschriftungen für die Anzeige (keine Subkommando-Namen im Haupt-UI)
 _HELPER_LABELS = {
@@ -309,6 +309,20 @@ class InstallController(QObject):
                     self._next()
             else:
                 self.log.emit(f"rustup nicht verfügbar oder ungültiges Ziel: {name}")
+                self._record(kind, False)
+                self._next()
+        elif kind == "pipx_update_one":
+            name = str((payload or {}).get("name", ""))
+            exe = tool_binary("pipx")
+            if valid_pkg_name(name) and exe:
+                self._runner_kind = kind
+                if not self._runner.start(exe, ["upgrade", name],
+                                          f"Aktualisiere pipx-Werkzeug {name} …"):
+                    self._runner_kind = ""
+                    self._record(kind, False)
+                    self._next()
+            else:
+                self.log.emit(f"pipx nicht verfügbar oder ungültiges Paket: {name}")
                 self._record(kind, False)
                 self._next()
         elif kind == "standalone_update_one":
@@ -595,6 +609,7 @@ class InstallController(QObject):
                 "npm_update_one": "npm-Werkzeuge",
                 "cargo_update_one": "Cargo-Werkzeuge",
                 "rustup_update_one": "Rust-Toolchains",
+                "pipx_update_one": "pipx-Werkzeuge",
                 "standalone_update_one": "Eigenständige Apps",
                 "electron_update_one": "Eigenständige Apps",
                 "openwhispr-install": "OpenWhispr",

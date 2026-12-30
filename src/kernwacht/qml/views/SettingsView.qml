@@ -20,7 +20,9 @@ ColumnLayout {
     property bool reduceMotion: backend ? backend.settings.value("reduce_motion") === true : false
     property bool passwordless: backend ? backend.passwordlessEnabled : false
     property bool timerActive: backend ? backend.settings.timer_active() : false
+    property string sectionFilter: "all"   // all | updates | look | care | autostart
     property var cleanItems: []
+    property var topCaches: []
     property var cleanSel: ({})
     property var autostartEntries: []
     property var powerList: []
@@ -118,6 +120,7 @@ ColumnLayout {
         target: backend ? backend.cleaner : null
         function onSizesDone(res) {
             root.cleanItems = root.toArr(res.items)
+            root.topCaches = root.toArr(res.top_caches)
             var s = {}
             root.cleanItems.forEach(function (x) { s[x.id] = x.selected_default })
             root.cleanSel = s
@@ -149,6 +152,46 @@ ColumnLayout {
         function onProfileChanged(p) { root.powerCurrent = p }
     }
 
+    // ------------------------------------------------------------ Kopf (einheitlich + schlanke Kategorien)
+    ColumnLayout {
+        Layout.fillWidth: true
+        Layout.topMargin: 16
+        spacing: 10
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            ColumnLayout {
+                spacing: 1
+                Text {
+                    text: "Einstellungen"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(22 * Theme.fontScale)
+                    font.weight: Font.Bold
+                    color: Theme.textPrimary
+                }
+                Text {
+                    text: "Kernwacht · " + (backend && backend.distroShortName ? backend.distroShortName : "Linux")
+                        + " · v" + (backend ? backend.version() : "")
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(12 * Theme.fontScale)
+                    color: Theme.textSecondary
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
+            PillButton { text: "Alle"; selected: root.sectionFilter === "all"; onClicked: root.sectionFilter = "all" }
+            PillButton { text: "Updates & Sicherheit"; selected: root.sectionFilter === "updates"; onClicked: root.sectionFilter = "updates" }
+            PillButton { text: "Darstellung"; selected: root.sectionFilter === "look"; onClicked: root.sectionFilter = "look" }
+            PillButton { text: "Systempflege"; selected: root.sectionFilter === "care"; onClicked: root.sectionFilter = "care" }
+            PillButton { text: "Autostart & Info"; selected: root.sectionFilter === "autostart"; onClicked: root.sectionFilter = "autostart" }
+        }
+    }
+
     Controls.ScrollView {
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -163,6 +206,7 @@ ColumnLayout {
             // ------------------------------------------------------------ App-Aktualisierung (Kernwacht selbst)
             Card {
                 glass: true
+                visible: root.sectionFilter === "all" || root.sectionFilter === "updates"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -271,6 +315,7 @@ ColumnLayout {
             // ------------------------------------------------------------ Passwort & Sicherheit
             Card {
                 glass: true
+                visible: root.sectionFilter === "all" || root.sectionFilter === "updates"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -338,6 +383,7 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Automatische Updates
             Card {
+                visible: root.sectionFilter === "all" || root.sectionFilter === "updates"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -445,6 +491,7 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Darstellung & Bewegung
             Card {
+                visible: root.sectionFilter === "all" || root.sectionFilter === "look"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -566,6 +613,7 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Systempflege: Aufräumen
             Card {
+                visible: root.sectionFilter === "all" || root.sectionFilter === "care"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -661,12 +709,58 @@ ColumnLayout {
                             }
                         }
                     }
+
+                    // Größte Benutzer-Caches (nur Einsicht + 1-Klick Öffnen)
+                    ColumnLayout {
+                        visible: root.topCaches.length > 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        spacing: 6
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 1
+                            color: Theme.hairline
+                        }
+                        Text {
+                            text: "Größte Benutzer-Zwischenspeicher (~/.cache)"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(13 * Theme.fontScale)
+                            font.weight: Font.DemiBold
+                            color: Theme.textPrimary
+                        }
+                        Repeater {
+                            model: root.topCaches.slice(0, 5)
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Text {
+                                    text: modelData.name || ""
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12 * Theme.fontScale)
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: root.fmtBytes(modelData.size)
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12 * Theme.fontScale)
+                                    color: Theme.textSecondary
+                                }
+                                PillButton {
+                                    text: "Öffnen"
+                                    onClicked: if (backend) backend.openPath(modelData.path)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             // ------------------------------------------------------------ Energieprofil (nur wenn verfügbar)
             Card {
-                visible: !!(backend && backend.powerAvailable()) && root.toArr(backend ? backend.powerChoices() : []).length > 0
+                visible: (root.sectionFilter === "all" || root.sectionFilter === "care") && !!(backend && backend.powerAvailable()) && root.toArr(backend ? backend.powerChoices() : []).length > 0
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -769,6 +863,7 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Autostart
             Card {
+                visible: root.sectionFilter === "all" || root.sectionFilter === "autostart"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -840,15 +935,16 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Info
             Card {
+                visible: root.sectionFilter === "all" || root.sectionFilter === "autostart"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: 6
                     Text {
-                        text: "Info"
+                        text: "Info & Diagnose"
                         font.family: Theme.fontFamily
-                        font.pixelSize: Math.round(15 * Theme.fontScale)
-                        font.weight: Font.Medium
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
+                        font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
                     Text {
@@ -865,7 +961,7 @@ ColumnLayout {
                     }
                     Text {
                         visible: !!(backend && backend.helperDrift)
-                        text: "Hinweis: Die installierte System-Hilfe weicht von der App-Version ab. Für saubere Updates bitte die System-Hilfe einmalig mit dem sudo-Befehl aus install.sh neu installieren."
+                        text: "Hinweis: Die installierte System-Hilfe weicht von der App-Version ab. Für saubere Updates bitte die System-Hilfe einmalig per sudo aktualisieren."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.warn
@@ -874,7 +970,7 @@ ColumnLayout {
                     }
                     Text {
                         text: !(backend && backend.polkitInstalled)
-                            ? "System-Richtlinie (Polkit) nicht installiert: Updates laufen mit Passwortabfrage. Für passwortfreie Updates einmalig den sudo-Befehl aus install.sh ausführen. Apps aktualisieren geht unabhängig davon."
+                            ? "System-Richtlinie (Polkit) nicht installiert: Updates laufen mit Passwortabfrage. Für passwortfreie Updates den sudo-Befehl einmalig im Terminal ausführen."
                             : (backend.helper.helperAvailable()
                                 ? "System-Änderungen: bereit – du wirst nur bei Bedarf um dein Passwort gebeten."
                                 : "System-Änderungen: Helfer-Datei nicht gefunden – Updates installieren ist dann nicht möglich.")
@@ -885,20 +981,42 @@ ColumnLayout {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: "Tastatur: Strg+1…4 Bereiche wechseln · Tab bewegt den Fokus · Leertaste/Enter aktiviert."
+                        text: "Tastatur: Strg+1…4 Bereiche · Strg+R / F5 aktualisieren · Strg+F suchen · Esc schließen."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-                    PillButton {
-                        text: "Diagnose kopieren"
-                        onClicked: {
-                            if (backend.copyDiagnostics())
-                                root.toastRequested("Diagnose in die Zwischenablage kopiert", false)
-                            else
-                                root.toastRequested("Diagnose konnte nicht kopiert werden", true)
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 8
+                        PillButton {
+                            visible: !(backend && backend.polkitInstalled) || !!(backend && backend.helperDrift)
+                            text: "Polkit-Befehl kopieren"
+                            onClicked: {
+                                if (backend && backend.copyText(backend.polkitInstallCommand()))
+                                    root.toastRequested("sudo-Befehl in die Zwischenablage kopiert", false)
+                            }
+                        }
+                        PillButton {
+                            text: "Diagnose kopieren"
+                            onClicked: {
+                                if (backend.copyDiagnostics())
+                                    root.toastRequested("Diagnose in die Zwischenablage kopiert", false)
+                                else
+                                    root.toastRequested("Diagnose konnte nicht kopiert werden", true)
+                            }
+                        }
+                        PillButton {
+                            text: "Standardwerte"
+                            onClicked: {
+                                if (backend && backend.settings) {
+                                    backend.settings.reset_defaults()
+                                    root.toastRequested("Einstellungen auf Standard zurückgesetzt", false)
+                                }
+                            }
                         }
                     }
                 }

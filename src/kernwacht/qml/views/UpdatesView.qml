@@ -34,6 +34,12 @@ ColumnLayout {
     property var selAppImage: ({})
     property var appInfo: backend && backend.appUpdate ? backend.appUpdate.info : ({})
     property bool seenWelcome: backend ? backend.settings.value("seen_welcome") === true : false
+    property string categoryFilter: "all"   // all | security | apps | runtime | system | tools | standalone | firmware | appimages
+    property string updateSearch: ""
+    property string historyFilter: "all"    // all | kernwacht | system
+    property string historySearch: ""
+    property var pinsState: backend ? backend.pinsState : ({ "skipped": {}, "held": {} })
+    property bool pinnedExpanded: false
     // Fehlertext blockiert die Anzeige nur, wenn es keine installierbaren Ergebnisse gibt
     readonly property bool hasErrorNoResult: errorText.length > 0 && !(result && result.total > 0)
 
@@ -44,25 +50,135 @@ ColumnLayout {
         return 0.0
     }
 
-    // ---- abgeleitete Listen -------------------------------------------------
-    readonly property var dnfItems: result && result.dnf ? root.toArr(result.dnf) : []
+    // ---- Versionsverwaltung (Überspringen / Pausieren) ---------------------
+    function itemPinKey(x, fallbackPrefix, idx) {
+        if (!x) return ""
+        if (x.id) return String(x.id)
+        if (x.ref) return "flatpak-runtime:" + (x.scope || "user") + ":" + x.ref
+        if (x.app_id) return "flatpak:" + (x.scope || "user") + ":" + x.app_id
+        if (fallbackPrefix === "dnf") return "dnf:" + x.name
+        if (fallbackPrefix === "fw") return String(x.id || ("fw" + idx))
+        return String(fallbackPrefix) + ":" + String(x.name || idx)
+    }
+
+    function itemIsPinned(key, version) {
+        var ps = root.pinsState || {}
+        var held = ps.held || {}
+        var skipped = ps.skipped || {}
+        if (held[key]) return true
+        var sv = skipped[key]
+        if (sv && (!version || String(sv) === String(version))) return true
+        return false
+    }
+
+    function matchesSearch(label, extra) {
+        var q = root.updateSearch.trim().toLowerCase()
+        if (!q.length) return true
+        return String(label || "").toLowerCase().indexOf(q) >= 0
+            || String(extra || "").toLowerCase().indexOf(q) >= 0
+    }
+
+    function plural(n, singular, pluralWord) {
+        return n + " " + (n === 1 ? singular : pluralWord)
+    }
+
+    // ---- abgeleitete Listen (gefiltert + unpin-fähig) ----------------------
+    readonly property var rawDnfItems: result && result.dnf ? root.toArr(result.dnf) : []
+    readonly property var rawFpItems: result && result.flatpak ? root.toArr(result.flatpak) : []
+    readonly property var rawRuntimeItems: result && result.flatpak_runtimes ? root.toArr(result.flatpak_runtimes) : []
+    readonly property var rawToolItems: result && result.tools ? root.toArr(result.tools) : []
+    readonly property var rawStandaloneItems: result && result.standalone ? root.toArr(result.standalone) : []
+    readonly property var rawFwItems: result && result.firmware ? root.toArr(result.firmware) : []
+    readonly property var rawAppImageItems: result && result.appimages ? root.toArr(result.appimages) : []
+
+    readonly property var dnfItems: root.rawDnfItems.filter(function (x) {
+        return !root.itemIsPinned(root.itemPinKey(x, "dnf", 0), x.version)
+    })
     readonly property var appDnfItems: root.dnfItems.filter(function (x) { return x.is_app })
     readonly property var systemDnfItems: root.dnfItems.filter(function (x) { return !x.is_app })
-    readonly property var fpItems: result && result.flatpak ? root.toArr(result.flatpak) : []
-    readonly property var runtimeItems: result && result.flatpak_runtimes ? root.toArr(result.flatpak_runtimes) : []
-    readonly property var toolItems: result && result.tools ? root.toArr(result.tools) : []
-    readonly property var standaloneItems: result && result.standalone ? root.toArr(result.standalone) : []
+    readonly property var fpItems: root.rawFpItems.filter(function (x) {
+        return !root.itemIsPinned(root.itemPinKey(x, "fp", 0), x.version)
+    })
+    readonly property var runtimeItems: root.rawRuntimeItems.filter(function (x, i) {
+        return !root.itemIsPinned(root.itemPinKey(x, "rt", i), x.version)
+    })
+    readonly property var toolItems: root.rawToolItems.filter(function (x, i) {
+        return !root.itemIsPinned(root.itemPinKey(x, "tool", i), x.version)
+    })
+    readonly property var standaloneItems: root.rawStandaloneItems.filter(function (x, i) {
+        return !root.itemIsPinned(root.itemPinKey(x, "standalone", i), x.version)
+    })
     readonly property var autoStandaloneItems: root.standaloneItems.filter(function (x) { return !x.manual })
     readonly property var manualStandaloneItems: root.standaloneItems.filter(function (x) { return !!x.manual })
-    readonly property var appImageItems: result && result.appimages ? root.toArr(result.appimages) : []
+    readonly property var appImageItems: root.rawAppImageItems
     readonly property var skippedSources: result && result.skipped ? root.toArr(result.skipped) : []
-    readonly property var fwItems: result && result.firmware ? root.toArr(result.firmware) : []
+    readonly property var fwItems: root.rawFwItems.filter(function (x, i) {
+        return !root.itemIsPinned(root.itemPinKey(x, "fw", i), x.release)
+    })
+
+    // Gefilterte Ansichts-Listen (Filter-Chip + Suchfeld)
+    readonly property var visibleFpItems: (root.categoryFilter === "all" || root.categoryFilter === "apps")
+        ? root.fpItems.filter(function (x) { return root.matchesSearch(x.name, x.app_id) }) : []
+    readonly property var visibleAppDnfItems: (root.categoryFilter === "all" || root.categoryFilter === "apps" || root.categoryFilter === "security")
+        ? root.appDnfItems.filter(function (x) {
+            return (root.categoryFilter !== "security" || !!x.security)
+                && root.matchesSearch(x.app_name || x.name, x.name)
+        }) : []
+    readonly property var visibleRuntimeItems: (root.categoryFilter === "all" || root.categoryFilter === "runtime")
+        ? root.runtimeItems.filter(function (x) { return root.matchesSearch(x.name, x.ref) }) : []
+    readonly property var visibleToolItems: (root.categoryFilter === "all" || root.categoryFilter === "tools")
+        ? root.toolItems.filter(function (x) { return root.matchesSearch(x.name, x.source) }) : []
+    readonly property var visibleAutoStandalone: (root.categoryFilter === "all" || root.categoryFilter === "standalone")
+        ? root.autoStandaloneItems.filter(function (x) { return root.matchesSearch(x.name, x.app) }) : []
+    readonly property var visibleManualStandalone: (root.categoryFilter === "all" || root.categoryFilter === "standalone")
+        ? root.manualStandaloneItems.filter(function (x) { return root.matchesSearch(x.name, x.app) }) : []
+    readonly property var visibleSystemDnfItems: (root.categoryFilter === "all" || root.categoryFilter === "system" || root.categoryFilter === "security")
+        ? root.systemDnfItems.filter(function (x) {
+            return (root.categoryFilter !== "security" || !!x.security)
+                && root.matchesSearch(x.name, x.version)
+        }) : []
+    readonly property var visibleFwItems: (root.categoryFilter === "all" || root.categoryFilter === "firmware")
+        ? root.fwItems.filter(function (x) { return root.matchesSearch(x.name, x.release) }) : []
+    readonly property var visibleAppImageItems: (root.categoryFilter === "all" || root.categoryFilter === "appimages")
+        ? root.appImageItems.filter(function (x) { return root.matchesSearch(x.name, x.path) }) : []
+
+    readonly property var pinnedList: {
+        var out = []
+        var ps = root.pinsState || {}
+        var held = ps.held || {}
+        var skipped = ps.skipped || {}
+        Object.keys(held).sort().forEach(function (k) {
+            out.push({ key: k, label: held[k] || k, version: "", reason: "held" })
+        })
+        Object.keys(skipped).sort().forEach(function (k) {
+            out.push({ key: k, label: k, version: skipped[k], reason: "skipped" })
+        })
+        return out
+    }
+
     readonly property int appsCount: root.fpItems.length + root.appDnfItems.length
-    readonly property int securityCount: root.systemDnfItems.filter(function (x) { return x.security }).length
+    readonly property int securityCount: root.dnfItems.filter(function (x) { return x.security }).length
     readonly property int systemTotalSize: {
         var s = 0
         root.systemDnfItems.forEach(function (x) { if (x.size) s += x.size })
         return s
+    }
+    readonly property int activeTotalCount: root.dnfItems.length + root.fpItems.length
+        + root.runtimeItems.length + root.toolItems.length + root.fwItems.length
+        + root.autoStandaloneItems.length
+
+    readonly property var filteredHistory: {
+        var list = root.toArr(root.historyEntries)
+        var q = root.historySearch.trim().toLowerCase()
+        return list.filter(function (e) {
+            if (root.historyFilter === "kernwacht" && e.source_type !== "kernwacht") return false
+            if (root.historyFilter === "system" && e.source_type !== "system") return false
+            if (q.length > 0) {
+                var hay = String(e.title || "") + " " + String(e.detail || "") + " " + String(e.kind || "")
+                if (hay.toLowerCase().indexOf(q) < 0) return false
+            }
+            return true
+        })
     }
 
     function toArr(x) {
@@ -226,8 +342,46 @@ ColumnLayout {
         selTools = o
     }
     function sourceLabel(source) {
-        var map = { "npm": "npm", "cargo": "Cargo", "rustup": "rustup" }
+        var map = { "npm": "npm", "cargo": "Cargo", "rustup": "rustup", "pipx": "pipx", "snap": "Snap" }
         return map[source] || source
+    }
+    function selectOnlySecurity() {
+        var d = {}
+        root.dnfItems.forEach(function (x) { if (x.security) d[x.name] = true })
+        root.selDnf = d
+        root.selFp = ({})
+        root.selFw = ({})
+        root.selRuntime = ({})
+        root.selTools = ({})
+        root.selStandalone = ({})
+        root.selAppImage = ({})
+        if (root.totalSelected() > 0) installConfirmDialog.open()
+    }
+    function skipVersionFor(key, version, label) {
+        if (!backend || !key) return
+        backend.skipUpdateVersion(key, version || "", label || key)
+        root.toastRequested("Version übersprungen: " + (label || key), false)
+    }
+    function holdFor(key, label) {
+        if (!backend || !key) return
+        backend.holdUpdateItem(key, label || key)
+        root.toastRequested("Updates pausiert für " + (label || key), false)
+    }
+    function unpinKey(key) {
+        if (!backend || !key) return
+        backend.unpinUpdateItem(key)
+        root.toastRequested("Wieder aktiviert", false)
+    }
+    function copyUpdateSummary() {
+        if (!backend || !result) return
+        var lines = ["Kernwacht Update-Übersicht (" + root.activeTotalCount + " offen)"]
+        root.fpItems.forEach(function (x) { lines.push("- Flatpak: " + x.name + " → " + x.version) })
+        root.appDnfItems.forEach(function (x) { lines.push("- App: " + (x.app_name || x.name) + " → " + x.version) })
+        root.systemDnfItems.forEach(function (x) { lines.push("- System: " + x.name + " → " + x.version + (x.security ? " [Sicherheit]" : "")) })
+        root.toolItems.forEach(function (x) { lines.push("- " + x.source + ": " + x.name + " → " + x.version) })
+        root.fwItems.forEach(function (x) { lines.push("- Firmware: " + x.name + " → " + x.release) })
+        if (backend.copyText(lines.join("\n")))
+            root.toastRequested("Update-Übersicht kopiert", false)
     }
     function setGroupDnf(items, on) {
         var o = Object.assign({}, selDnf)
@@ -249,7 +403,6 @@ ColumnLayout {
                 .map(function (k) { return k.slice(7) }),
             firmware: Object.keys(selFw).filter(function (k) { return selFw[k] })
         }
-        // Neue Quellen: Laufzeiten und Benutzerwerkzeuge (jeweils nur die Auswahl)
         var runtimeSel = root.runtimeItems.filter(function (x, i) { return !!selRuntime[root.runtimeKey(x, i)] })
         sel.flatpak_runtime_user = runtimeSel.filter(function (x) { return (x.scope || "user") === "user" })
             .map(function (x) { return x.ref }).filter(function (x) { return x && x.length > 0 })
@@ -259,6 +412,7 @@ ColumnLayout {
         sel.npm = toolSel.filter(function (x) { return x.source === "npm" }).map(function (x) { return x.name })
         sel.cargo = toolSel.filter(function (x) { return x.source === "cargo" }).map(function (x) { return x.name })
         sel.rustup = toolSel.filter(function (x) { return x.source === "rustup" }).map(function (x) { return x.name })
+        sel.pipx = toolSel.filter(function (x) { return x.source === "pipx" }).map(function (x) { return x.name })
         var saSel = root.autoStandaloneItems.filter(function (x, i) { return !!selStandalone[root.standaloneKey(x, i)] })
         sel.standalone = saSel.map(function (x, i) { return root.standaloneKey(x, i) })
         var aiSel = root.appImageItems.filter(function (x, i) { return !x.manual && !!selAppImage[root.appImageKey(x, i)] })
@@ -342,6 +496,13 @@ ColumnLayout {
         function onTimelineDone(entries) { root.historyEntries = root.toArr(entries) }
     }
 
+    Connections {
+        target: backend ? backend : null
+        function onPinsChanged() {
+            root.pinsState = backend.pinsState
+        }
+    }
+
     Controls.ScrollView {
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -352,6 +513,41 @@ ColumnLayout {
         ColumnLayout {
             width: parent.width
             spacing: 14
+
+            // ------------------------------------------------------------ Einheitlicher Kopf
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 16
+                spacing: 10
+                ColumnLayout {
+                    spacing: 1
+                    Text {
+                        text: "Updates"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(22 * Theme.fontScale)
+                        font.weight: Font.Bold
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        text: (backend && backend.distroShortName ? backend.distroShortName : "Linux")
+                            + " · alle Quellen an einem Ort"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: Theme.textSecondary
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                PillButton {
+                    text: "Verlauf"
+                    onClicked: {
+                        root.historyEntries = []
+                        root.historySearch = ""
+                        root.historyFilter = "all"
+                        backend.historyTimelineAsync()
+                        historyDialog.open()
+                    }
+                }
+            }
 
             // ------------------------------------------------------------ Begrüßung (nur beim ersten Start)
             Card {
@@ -441,12 +637,12 @@ ColumnLayout {
                             anchors.centerIn: parent
                             text: root.checking || root.busy ? "⟳"
                                 : root.hasErrorNoResult ? "!"
-                                : (result && result.total > 0) ? String(result.total) : "✓"
+                                : (result && root.activeTotalCount > 0) ? String(root.activeTotalCount) : "✓"
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(((result && result.total > 0 && !root.checking && !root.busy) ? 20 : 24) * Theme.fontScale)
+                            font.pixelSize: Math.round(((result && root.activeTotalCount > 0 && !root.checking && !root.busy) ? 20 : 24) * Theme.fontScale)
                             font.weight: Font.Bold
                             color: root.hasErrorNoResult ? Theme.danger
-                                : (result && result.total > 0) || root.checking || root.busy ? Theme.accent : Theme.ok
+                                : (result && root.activeTotalCount > 0) || root.checking || root.busy ? Theme.accent : Theme.ok
                         }
                         RotationAnimator on rotation {
                             running: (root.checking || root.busy) && !Theme.reduceMotion
@@ -464,8 +660,8 @@ ColumnLayout {
                                 : root.busy ? "Installiere Updates …"
                                 : root.hasErrorNoResult ? "Suche fehlgeschlagen"
                                 : result === null ? "Bereit zur Prüfung"
-                                : result.total > 0
-                                    ? result.total + (result.total === 1 ? " Update verfügbar" : " Updates verfügbar")
+                                : root.activeTotalCount > 0
+                                    ? root.plural(root.activeTotalCount, "Update verfügbar", "Updates verfügbar")
                                     : "Dein System ist aktuell"
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(24 * Theme.fontScale)
@@ -489,7 +685,7 @@ ColumnLayout {
                         }
 
                         Text {
-                            visible: root.errorText.trim().length > 0 && result && result.total > 0 && !checking && !busy
+                            visible: !!(root.errorText.trim().length > 0 && result && result.total > 0 && !root.checking && !root.busy)
                             text: "Einige Quellen konnten nicht geprüft werden: " + root.errorText.trim() + " Die gefundenen Updates kannst du trotzdem installieren."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(12 * Theme.fontScale)
@@ -499,76 +695,45 @@ ColumnLayout {
                         }
 
                         Text {
-                            visible: result && result.total > 0 && !checking && !busy
+                            visible: !!(result && root.activeTotalCount > 0 && !root.checking && !root.busy)
                             text: {
                                 var parts = []
-                                if (root.appsCount > 0) parts.push(root.appsCount + " Apps")
-                                if (root.runtimeItems.length > 0) parts.push(root.runtimeItems.length + " Laufzeiten")
+                                if (root.appsCount > 0) parts.push(root.plural(root.appsCount, "App", "Apps"))
+                                if (root.runtimeItems.length > 0) parts.push(root.plural(root.runtimeItems.length, "Laufzeit", "Laufzeiten"))
                                 if (root.systemDnfItems.length > 0)
-                                    parts.push(root.systemDnfItems.length + " Systempakete"
+                                    parts.push(root.plural(root.systemDnfItems.length, "Systempaket", "Systempakete")
                                         + (root.securityCount > 0 ? " (" + root.securityCount + "× Sicherheit)" : ""))
-                                if (root.toolItems.length > 0) parts.push(root.toolItems.length + " Werkzeuge")
-                                if (root.fwItems.length > 0) parts.push(root.fwItems.length + " Geräte-Firmware")
-                                if (root.autoStandaloneItems.length > 0) parts.push(root.autoStandaloneItems.length + " eigenständige Apps")
+                                if (root.toolItems.length > 0) parts.push(root.plural(root.toolItems.length, "Werkzeug", "Werkzeuge"))
+                                if (root.fwItems.length > 0) parts.push(root.fwItems.length + " Firmware")
+                                if (root.autoStandaloneItems.length > 0)
+                                    parts.push(root.plural(root.autoStandaloneItems.length, "eigenständige App", "eigenständige Apps"))
                                 return parts.join(" · ")
                             }
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(12 * Theme.fontScale)
-                            color: Theme.textSecondary
-                        }
-
-                        Text {
-                            visible: !!(result && result.total > 0 && !checking && !busy)
-                            text: "Häkchen setzen und auswählen, was aktualisiert wird – nichts passiert ohne deine Auswahl. Systempakete fragen nach deinem Passwort, Apps und Werkzeuge werden in deinem Benutzerordner aktualisiert."
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            font.pixelSize: Math.round(12.5 * Theme.fontScale)
                             color: Theme.textSecondary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
 
                         Text {
-                            visible: root.skippedSources.filter(function (s) { return String(s).trim().length > 0 }).length > 0 && !checking && !busy
-                            text: "Nicht gefunden und deshalb übersprungen: " + root.skippedSources.filter(function (s) { return String(s).trim().length > 0 }).join(", ") + "."
+                            visible: !!(result && root.activeTotalCount > 0 && !root.checking && !root.busy)
+                            text: "Häkchen wählen die Updates – nichts läuft ohne deinen Klick. Mit ••• kannst du einzelne Versionen überspringen."
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(11.5 * Theme.fontScale)
+                            color: Theme.textTertiary
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            visible: !!(root.skippedSources.filter(function (s) { return String(s).trim().length > 0 }).length > 0 && !root.checking && !root.busy)
+                            text: "Übersprungen (nicht installiert): " + root.skippedSources.filter(function (s) { return String(s).trim().length > 0 }).join(", ") + "."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(11 * Theme.fontScale)
-                            color: Theme.textSecondary
+                            color: Theme.textTertiary
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
-                        }
-
-                        // Neustart-Hinweis
-                        Rectangle {
-                            visible: !!(result && result.reboot) && !root.rebootDismissed
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: Math.max(44, rebootRow.implicitHeight + 18)
-                            radius: Theme.radiusSmall
-                            color: Qt.alpha(Theme.warn, 0.12)
-                            border.color: Qt.alpha(Theme.warn, 0.45)
-                            border.width: 1
-                            RowLayout {
-                                id: rebootRow
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 10
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "Ein Neustart wird empfohlen, weil der Systemkern erneuert wurde."
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(12 * Theme.fontScale)
-                                    color: Theme.textPrimary
-                                    wrapMode: Text.WordWrap
-                                }
-                                PillButton {
-                                    text: "Jetzt neu starten"
-                                    onClicked: restartConfirm.open()
-                                }
-                                PillButton {
-                                    text: "Später"
-                                    onClicked: root.rebootDismissed = true
-                                }
-                            }
                         }
                     }
 
@@ -578,31 +743,75 @@ ColumnLayout {
 
                         PrimaryButton {
                             Layout.alignment: Qt.AlignRight
-                            visible: !checking && !busy
-                            text: result && result.total > 0
-                                    ? (root.totalSelected() < (result.total || 0) && root.totalSelected() > 0
-                                        ? root.totalSelected() + " von " + result.total + " Updates installieren"
-                                        : result.total + " Updates installieren")
+                            visible: !root.checking && !root.busy
+                            text: result && root.activeTotalCount > 0
+                                    ? (root.totalSelected() < root.activeTotalCount && root.totalSelected() > 0
+                                        ? root.totalSelected() + " von " + root.activeTotalCount + " installieren"
+                                        : root.plural(root.activeTotalCount, "Update installieren", "Updates installieren"))
                                     : root.hasErrorNoResult ? "Erneut versuchen"
                                     : "Nach Updates suchen"
-                            enabled: !(result && result.total > 0) || totalSelected() > 0
+                            enabled: !(result && root.activeTotalCount > 0) || totalSelected() > 0
                             onClicked: {
-                                if (result && result.total > 0) installConfirmDialog.open()
+                                if (result && root.activeTotalCount > 0) installConfirmDialog.open()
                                 else root.doCheck()
                             }
                         }
                         PrimaryButton {
                             Layout.alignment: Qt.AlignRight
-                            visible: checking || busy
-                            text: busy ? "Installiere …" : "Suche läuft …"
+                            visible: root.checking || root.busy
+                            text: root.busy ? "Installiere …" : "Suche läuft …"
                             enabled: false
                             busy: true
                         }
-                        PillButton {
+                        RowLayout {
                             Layout.alignment: Qt.AlignRight
-                            visible: !busy && !root.checking && result && result.total > 0
-                            text: "Erneut suchen"
-                            onClicked: root.doCheck()
+                            visible: !root.busy && !root.checking && !!(result && root.activeTotalCount > 0)
+                            spacing: 6
+                            PillButton {
+                                visible: root.securityCount > 0 && root.securityCount < root.activeTotalCount
+                                text: "Nur Sicherheit"
+                                dotColor: Theme.ok
+                                count: root.securityCount
+                                onClicked: root.selectOnlySecurity()
+                            }
+                            PillButton {
+                                text: "Erneut suchen"
+                                onClicked: root.doCheck()
+                            }
+                        }
+                    }
+                }
+
+                // Neustart-Hinweis (volle Kartenbreite → sauber auf schmalen Fenstern)
+                Rectangle {
+                    visible: !!(result && result.reboot) && !root.rebootDismissed
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    implicitHeight: Math.max(46, rebootRow.implicitHeight + 18)
+                    radius: Theme.radiusSmall
+                    color: Qt.alpha(Theme.warn, 0.12)
+                    border.color: Qt.alpha(Theme.warn, 0.45)
+                    border.width: 1
+                    RowLayout {
+                        id: rebootRow
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 10
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Ein Neustart wird empfohlen, weil der Systemkern erneuert wurde."
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                            color: Theme.textPrimary
+                            wrapMode: Text.WordWrap
+                        }
+                        PillButton {
+                            text: "Jetzt neu starten"
+                            onClicked: restartConfirm.open()
+                        }
+                        PillButton {
+                            text: "Später"
+                            onClicked: root.rebootDismissed = true
                         }
                     }
                 }
@@ -621,7 +830,7 @@ ColumnLayout {
                         width: parent.width * root.activeProgress
                         radius: 3
                         color: Theme.accent
-                        Behavior on width { NumberAnimation { duration: 260; easing.type: Theme.easingSpring } }
+                        Behavior on width { NumberAnimation { duration: 260; easing.type: Theme.easingSmooth } }
                     }
                 }
                 Text {
@@ -635,89 +844,159 @@ ColumnLayout {
                 }
             }
 
-            // Auswahl-Link + Verlauf
-            RowLayout {
+            // ---- Filter-Chips + Suche + Verlauf ----------------------------
+            ColumnLayout {
                 Layout.fillWidth: true
-                visible: !!(result && result.total > 0 && !checking && !busy)
-                spacing: 10
-                Text {
-                    visible: root.totalSelected() < (result ? result.total : 0)
-                    focus: true
-                    activeFocusOnTab: visible
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "Alle auswählen"
-                    Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.selectAll(true)
-                            event.accepted = true
-                        }
+                visible: !!(result && (result.total > 0 || root.appImageItems.length > 0 || root.pinnedList.length > 0) && !root.checking && !root.busy)
+                spacing: 8
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    PillButton {
+                        text: "Alle"
+                        count: root.activeTotalCount
+                        selected: root.categoryFilter === "all"
+                        onClicked: root.categoryFilter = "all"
                     }
-                    text: "Alle auswählen"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.round(13 * Theme.fontScale)
-                    font.weight: Font.Medium
-                    color: Theme.accent
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            parent.forceActiveFocus()
-                            root.selectAll(true)
-                        }
+                    PillButton {
+                        visible: root.securityCount > 0
+                        text: "Sicherheit"
+                        dotColor: Theme.ok
+                        count: root.securityCount
+                        selected: root.categoryFilter === "security"
+                        onClicked: root.categoryFilter = "security"
+                    }
+                    PillButton {
+                        visible: root.appsCount > 0
+                        text: "Apps"
+                        count: root.appsCount
+                        selected: root.categoryFilter === "apps"
+                        onClicked: root.categoryFilter = "apps"
+                    }
+                    PillButton {
+                        visible: root.systemDnfItems.length > 0
+                        text: "System"
+                        count: root.systemDnfItems.length
+                        selected: root.categoryFilter === "system"
+                        onClicked: root.categoryFilter = "system"
+                    }
+                    PillButton {
+                        visible: root.runtimeItems.length > 0
+                        text: "Laufzeiten"
+                        count: root.runtimeItems.length
+                        selected: root.categoryFilter === "runtime"
+                        onClicked: root.categoryFilter = "runtime"
+                    }
+                    PillButton {
+                        visible: root.toolItems.length > 0
+                        text: "Werkzeuge"
+                        count: root.toolItems.length
+                        selected: root.categoryFilter === "tools"
+                        onClicked: root.categoryFilter = "tools"
+                    }
+                    PillButton {
+                        visible: root.standaloneItems.length > 0
+                        text: "Eigenständig"
+                        count: root.standaloneItems.length
+                        selected: root.categoryFilter === "standalone"
+                        onClicked: root.categoryFilter = "standalone"
+                    }
+                    PillButton {
+                        visible: root.fwItems.length > 0
+                        text: "Firmware"
+                        count: root.fwItems.length
+                        selected: root.categoryFilter === "firmware"
+                        onClicked: root.categoryFilter = "firmware"
+                    }
+                    PillButton {
+                        visible: root.appImageItems.length > 0
+                        text: "AppImages"
+                        count: root.appImageItems.length
+                        selected: root.categoryFilter === "appimages"
+                        onClicked: root.categoryFilter = "appimages"
                     }
                 }
-                Text {
-                    visible: root.totalSelected() > 0
-                    focus: true
-                    activeFocusOnTab: visible
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "Auswahl aufheben"
-                    Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.selectAll(false)
-                            event.accepted = true
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    AppleSearchField {
+                        visible: root.activeTotalCount >= 4 || root.updateSearch.length > 0
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 300
+                        label: "Updates filtern"
+                        placeholderText: "Updates durchsuchen …"
+                        onTextEdited: (t) => root.updateSearch = t
+                    }
+                    Text {
+                        visible: root.totalSelected() < root.activeTotalCount && root.activeTotalCount > 0
+                        activeFocusOnTab: visible
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Alle auswählen"
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                root.selectAll(true)
+                                event.accepted = true
+                            }
+                        }
+                        text: "Alle auswählen"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                        font.weight: Font.Medium
+                        color: Theme.accent
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.selectAll(true)
                         }
                     }
-                    text: "Auswahl aufheben"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.round(13 * Theme.fontScale)
-                    color: Theme.textSecondary
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            parent.forceActiveFocus()
-                            root.selectAll(false)
+                    Text {
+                        visible: root.totalSelected() > 0
+                        activeFocusOnTab: visible
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Auswahl aufheben"
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                root.selectAll(false)
+                                event.accepted = true
+                            }
+                        }
+                        text: "Auswahl aufheben"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                        color: Theme.textSecondary
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.selectAll(false)
                         }
                     }
-                }
-                Item { Layout.fillWidth: true }
-                PillButton {
-                    text: "Verlauf"
-                    onClicked: {
-                        root.historyEntries = []
-                        backend.historyTimelineAsync()
-                        historyDialog.open()
+                    Item { Layout.fillWidth: true }
+                    PillButton {
+                        visible: root.activeTotalCount > 0
+                        text: "Übersicht kopieren"
+                        onClicked: root.copyUpdateSummary()
                     }
                 }
             }
 
             // ------------------------------------------------------------ Deine Apps
             Card {
-                visible: (root.fpItems.length + root.appDnfItems.length) > 0
+                visible: (root.visibleFpItems.length + root.visibleAppDnfItems.length) > 0
                 Layout.fillWidth: true
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     AppleCheckBox {
-                        checked: root.groupAllOn(root.fpItems, function (x) { return !!root.selFp[x.scope + ":" + x.app_id] })
-                            && root.groupAllOn(root.appDnfItems, function (x) { return !!root.selDnf[x.name] })
+                        checked: root.groupAllOn(root.visibleFpItems, function (x) { return !!root.selFp[x.scope + ":" + x.app_id] })
+                            && root.groupAllOn(root.visibleAppDnfItems, function (x) { return !!root.selDnf[x.name] })
                         onToggled: (on) => {
-                            root.fpItems.forEach(function (x) {
-                                var o = Object.assign({}, root.selFp); o[x.scope + ":" + x.app_id] = on; root.selFp = o
-                            })
-                            root.setGroupDnf(root.appDnfItems, on)
+                            var o = Object.assign({}, root.selFp)
+                            root.visibleFpItems.forEach(function (x) { o[x.scope + ":" + x.app_id] = on })
+                            root.selFp = o
+                            root.setGroupDnf(root.visibleAppDnfItems, on)
                         }
                     }
                     Text {
@@ -729,7 +1008,7 @@ ColumnLayout {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: (root.fpItems.length + root.appDnfItems.length) + " Updates"
+                        text: root.plural(root.visibleFpItems.length + root.visibleAppDnfItems.length, "Update", "Updates")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -737,7 +1016,7 @@ ColumnLayout {
                 }
 
                 Repeater {
-                    model: root.fpItems
+                    model: root.visibleFpItems
                     delegate: RowLayout {
                         required property var modelData
                         Layout.fillWidth: true
@@ -774,11 +1053,21 @@ ColumnLayout {
                                 elide: Text.ElideRight
                             }
                         }
+                        DotMenu {
+                            Controls.MenuItem {
+                                text: "Diese Version überspringen"
+                                onTriggered: root.skipVersionFor(root.itemPinKey(modelData, "fp", 0), modelData.version, modelData.name || modelData.app_id)
+                            }
+                            Controls.MenuItem {
+                                text: "Updates für diese App pausieren"
+                                onTriggered: root.holdFor(root.itemPinKey(modelData, "fp", 0), modelData.name || modelData.app_id)
+                            }
+                        }
                     }
                 }
 
                 Repeater {
-                    model: root.appDnfItems
+                    model: root.visibleAppDnfItems
                     delegate: RowLayout {
                         required property var modelData
                         Layout.fillWidth: true
@@ -795,14 +1084,33 @@ ColumnLayout {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Text {
-                                text: (modelData.app_name || modelData.name) + (modelData.security ? "  ·  Sicherheit" : "")
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(14 * Theme.fontScale)
-                                font.weight: Font.Medium
-                                color: Theme.textPrimary
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
+                            RowLayout {
+                                spacing: 6
+                                Text {
+                                    text: modelData.app_name || modelData.name
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(14 * Theme.fontScale)
+                                    font.weight: Font.Medium
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Rectangle {
+                                    visible: !!modelData.security
+                                    implicitWidth: appSecTxt.implicitWidth + 12
+                                    implicitHeight: 18
+                                    radius: 9
+                                    color: Qt.alpha(Theme.ok, 0.16)
+                                    Text {
+                                        id: appSecTxt
+                                        anchors.centerIn: parent
+                                        text: "Sicherheit"
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(10 * Theme.fontScale)
+                                        font.weight: Font.DemiBold
+                                        color: Theme.ok
+                                    }
+                                }
                             }
                             Text {
                                 text: (modelData.current && modelData.current.length > 0
@@ -815,23 +1123,33 @@ ColumnLayout {
                                 elide: Text.ElideRight
                             }
                         }
+                        DotMenu {
+                            Controls.MenuItem {
+                                text: "Diese Version überspringen"
+                                onTriggered: root.skipVersionFor(root.itemPinKey(modelData, "dnf", 0), modelData.version, modelData.app_name || modelData.name)
+                            }
+                            Controls.MenuItem {
+                                text: "Updates pausieren"
+                                onTriggered: root.holdFor(root.itemPinKey(modelData, "dnf", 0), modelData.app_name || modelData.name)
+                            }
+                        }
                     }
                 }
             }
 
             // ------------------------------------------------------------ Flatpak-Laufzeiten
             Card {
-                visible: root.runtimeItems.length > 0
+                visible: root.visibleRuntimeItems.length > 0
                 Layout.fillWidth: true
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     AppleCheckBox {
-                        checked: root.groupAllOn(root.runtimeItems, function (x, i) {
+                        checked: root.groupAllOn(root.visibleRuntimeItems, function (x, i) {
                             return !!root.selRuntime[root.runtimeKey(x, i)]
                         })
-                        onToggled: (on) => root.setGroupRuntime(root.runtimeItems, on)
+                        onToggled: (on) => root.setGroupRuntime(root.visibleRuntimeItems, on)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -844,7 +1162,7 @@ ColumnLayout {
                             color: Theme.textPrimary
                         }
                         Text {
-                            text: "Bausteine für Flatpak-Apps (z. B. Grafiktreiber und Designs). Sie werden oft automatisch mit Apps aktualisiert – hier kannst du sie einzeln auswählen."
+                            text: "Bausteine für Flatpak-Apps (z. B. Grafiktreiber und Designs)."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
@@ -853,7 +1171,7 @@ ColumnLayout {
                         }
                     }
                     Text {
-                        text: root.runtimeItems.length + (root.runtimeItems.length === 1 ? " Update" : " Updates")
+                        text: root.plural(root.visibleRuntimeItems.length, "Update", "Updates")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -861,7 +1179,7 @@ ColumnLayout {
                 }
 
                 Repeater {
-                    model: root.runtimeItems
+                    model: root.visibleRuntimeItems
                     delegate: RowLayout {
                         required property var modelData
                         required property int index
@@ -920,17 +1238,17 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Werkzeuge & Entwicklung
             Card {
-                visible: root.toolItems.length > 0
+                visible: root.visibleToolItems.length > 0
                 Layout.fillWidth: true
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     AppleCheckBox {
-                        checked: root.groupAllOn(root.toolItems, function (x, i) {
+                        checked: root.groupAllOn(root.visibleToolItems, function (x, i) {
                             return !!root.selTools[root.toolKey(x, i)]
                         })
-                        onToggled: (on) => root.setGroupTools(root.toolItems, on)
+                        onToggled: (on) => root.setGroupTools(root.visibleToolItems, on)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -943,7 +1261,7 @@ ColumnLayout {
                             color: Theme.textPrimary
                         }
                         Text {
-                            text: "Global installierte Werkzeuge für npm, Cargo und rustup. Sie werden ohne Administratorpasswort in deinem Benutzerordner aktualisiert."
+                            text: "Global installierte Werkzeuge für npm, Cargo, rustup und pipx – ohne Passwort im Benutzerordner."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
@@ -952,7 +1270,7 @@ ColumnLayout {
                         }
                     }
                     Text {
-                        text: root.toolItems.length + (root.toolItems.length === 1 ? " Update" : " Updates")
+                        text: root.plural(root.visibleToolItems.length, "Update", "Updates")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -960,7 +1278,7 @@ ColumnLayout {
                 }
 
                 Repeater {
-                    model: root.toolItems
+                    model: root.visibleToolItems
                     delegate: RowLayout {
                         required property var modelData
                         required property int index
@@ -1020,18 +1338,18 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Eigenständige Apps
             Card {
-                visible: root.standaloneItems.length > 0
+                visible: (root.visibleAutoStandalone.length + root.visibleManualStandalone.length) > 0
                 Layout.fillWidth: true
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     AppleCheckBox {
-                        visible: root.autoStandaloneItems.length > 0
-                        checked: root.groupAllOn(root.autoStandaloneItems, function (x, i) {
+                        visible: root.visibleAutoStandalone.length > 0
+                        checked: root.groupAllOn(root.visibleAutoStandalone, function (x, i) {
                             return !!root.selStandalone[root.standaloneKey(x, i)]
                         })
-                        onToggled: (on) => root.setGroupStandalone(root.autoStandaloneItems, on)
+                        onToggled: (on) => root.setGroupStandalone(root.visibleAutoStandalone, on)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1044,9 +1362,8 @@ ColumnLayout {
                             color: Theme.textPrimary
                         }
                         Text {
-                            text: "Programme außerhalb von Fedora und Flatpak (z. B. Google Antigravity und OpenWhispr). "
-                                + "Kernwacht lädt die offizielle neue Fassung, prüft sie und installiert sie selbst – "
-                                + "bei Bedarf mit Administratorrechten über den gesicherten Helfer."
+                            text: "Programme außerhalb von " + (backend && backend.systemPmLabel ? backend.systemPmLabel : "System") + " und Flatpak (z. B. Google Antigravity, OpenWhispr, Snap). "
+                                + "Kernwacht prüft offizielle Quellen und aktualisiert sie automatisch, wo möglich."
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
@@ -1055,7 +1372,7 @@ ColumnLayout {
                         }
                     }
                     Text {
-                        text: root.autoStandaloneItems.length + (root.autoStandaloneItems.length === 1 ? " Update" : " Updates")
+                        text: root.plural(root.visibleAutoStandalone.length + root.visibleManualStandalone.length, "Update", "Updates")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -1063,7 +1380,7 @@ ColumnLayout {
                 }
 
                 Repeater {
-                    model: root.autoStandaloneItems
+                    model: root.visibleAutoStandalone
                     delegate: RowLayout {
                         required property var modelData
                         required property int index
@@ -1106,7 +1423,7 @@ ColumnLayout {
                 }
 
                 Repeater {
-                    model: root.manualStandaloneItems
+                    model: root.visibleManualStandalone
                     delegate: ColumnLayout {
                         required property var modelData
                         required property int index
@@ -1190,15 +1507,15 @@ ColumnLayout {
 
             // ------------------------------------------------------------ System & Sicherheit
             Card {
-                visible: root.systemDnfItems.length > 0
+                visible: root.visibleSystemDnfItems.length > 0
                 Layout.fillWidth: true
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     AppleCheckBox {
-                        checked: root.groupAllOn(root.systemDnfItems, function (x) { return !!root.selDnf[x.name] })
-                        onToggled: (on) => root.setGroupDnf(root.systemDnfItems, on)
+                        checked: root.groupAllOn(root.visibleSystemDnfItems, function (x) { return !!root.selDnf[x.name] })
+                        onToggled: (on) => root.setGroupDnf(root.visibleSystemDnfItems, on)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1211,7 +1528,7 @@ ColumnLayout {
                             color: Theme.textPrimary
                         }
                         Text {
-                            text: root.systemDnfItems.length + " Systempakete"
+                            text: root.plural(root.visibleSystemDnfItems.length, "Systempaket", "Systempakete")
                                 + (root.securityCount > 0 ? " · davon " + root.securityCount + " Sicherheit" : "")
                                 + (root.systemTotalSize > 0 ? " · " + root.fmtBytes(root.systemTotalSize) + " Download" : "")
                             font.family: Theme.fontFamily
@@ -1220,7 +1537,7 @@ ColumnLayout {
                         }
                     }
                     PillButton {
-                        text: root.systemExpanded ? "Weniger anzeigen" : root.systemDnfItems.length + " Systempakete anzeigen"
+                        text: root.systemExpanded ? "Weniger anzeigen" : root.visibleSystemDnfItems.length + " anzeigen"
                         onClicked: root.systemExpanded = !root.systemExpanded
                     }
                 }
@@ -1229,7 +1546,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     implicitHeight: root.systemExpanded ? systemList.implicitHeight : 0
                     clip: true
-                    Behavior on implicitHeight { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSpring } }
+                    Behavior on implicitHeight { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
 
                     ColumnLayout {
                         id: systemList
@@ -1237,7 +1554,7 @@ ColumnLayout {
                         spacing: 4
 
                         Repeater {
-                            model: root.systemExpanded ? root.systemDnfItems : []
+                            model: root.systemExpanded ? root.visibleSystemDnfItems : []
                             delegate: RowLayout {
                                 required property var modelData
                                 Layout.fillWidth: true
@@ -1285,16 +1602,16 @@ ColumnLayout {
 
             // ------------------------------------------------------------ Geräte-Firmware
             Card {
-                visible: root.fwItems.length > 0
+                visible: root.visibleFwItems.length > 0
                 Layout.fillWidth: true
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
                     AppleCheckBox {
-                        checked: root.groupAllOn(root.fwItems, function (x, i) { return !!root.selFw[x.id || ("fw" + i)] })
+                        checked: root.groupAllOn(root.visibleFwItems, function (x, i) { return !!root.selFw[x.id || ("fw" + i)] })
                         onToggled: (on) => {
                             var o = {}
-                            root.fwItems.forEach(function (x, i) { o[x.id || ("fw" + i)] = on })
+                            root.visibleFwItems.forEach(function (x, i) { o[x.id || ("fw" + i)] = on })
                             root.selFw = o
                         }
                     }
@@ -1307,14 +1624,14 @@ ColumnLayout {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: root.fwItems.length + (root.fwItems.length === 1 ? " Update" : " Updates")
+                        text: root.plural(root.visibleFwItems.length, "Update", "Updates")
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
                 }
                 Repeater {
-                    model: root.fwItems
+                    model: root.visibleFwItems
                     delegate: RowLayout {
                         required property var modelData
                         required property int index
@@ -1343,7 +1660,7 @@ ColumnLayout {
 
             // ------------------------------------------------------------ AppImages (manuell)
             Card {
-                visible: root.appImageItems.length > 0
+                visible: root.visibleAppImageItems.length > 0
                 Layout.fillWidth: true
 
                 ColumnLayout {
@@ -1368,7 +1685,7 @@ ColumnLayout {
                                 color: Theme.textPrimary
                             }
                             Text {
-                                text: "Programme als einzelne Datei. Mit .zsync-Datei aktualisiert Kernwacht sie direkt (nur geänderte Teile werden geladen); ohne .zsync bitte in der App nach Updates suchen."
+                                text: "Programme als einzelne Datei. Mit .zsync aktualisiert Kernwacht sie direkt; ohne .zsync bitte in der App nach Updates suchen."
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textSecondary
@@ -1378,7 +1695,7 @@ ColumnLayout {
                         }
                     }
                     Repeater {
-                        model: root.appImageItems
+                        model: root.visibleAppImageItems
                         delegate: RowLayout {
                             required property var modelData
                             required property int index
@@ -1435,9 +1752,90 @@ ColumnLayout {
                 }
             }
 
+            // ------------------------------------------------------------ Pausierte / übersprungene Updates
+            Card {
+                visible: root.pinnedList.length > 0
+                Layout.fillWidth: true
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Pausierte & übersprungene Updates"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(15 * Theme.fontScale)
+                            font.weight: Font.DemiBold
+                            color: Theme.textPrimary
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.plural(root.pinnedList.length, "Eintrag wird", "Einträge werden") + " aktuell zurückgehalten."
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            color: Theme.textSecondary
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    PillButton {
+                        text: root.pinnedExpanded ? "Ausblenden" : "Verwalten"
+                        count: root.pinnedList.length
+                        onClicked: root.pinnedExpanded = !root.pinnedExpanded
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: root.pinnedExpanded ? pinnedCol.implicitHeight : 0
+                    clip: true
+                    Behavior on implicitHeight { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
+                    ColumnLayout {
+                        id: pinnedCol
+                        width: parent.width
+                        spacing: 6
+                        Repeater {
+                            model: root.pinnedExpanded ? root.pinnedList : []
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 10
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    Text {
+                                        text: modelData.label
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(13 * Theme.fontScale)
+                                        font.weight: Font.Medium
+                                        color: Theme.textPrimary
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: modelData.reason === "held"
+                                            ? "Dauerhaft pausiert"
+                                            : ("Version übersprungen: " + modelData.version)
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(11.5 * Theme.fontScale)
+                                        color: Theme.textSecondary
+                                    }
+                                }
+                                PillButton {
+                                    text: "Wieder aktivieren"
+                                    onClicked: root.unpinKey(modelData.key)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // ------------------------------------------------------------ Ruhzustand
             Item {
-                visible: !!(result && result.total === 0 && !checking && errorText.length === 0)
+                visible: !!(result && root.activeTotalCount === 0 && !root.checking && errorText.length === 0)
                 Layout.fillWidth: true
                 implicitHeight: 170
                 ColumnLayout {
@@ -1598,57 +1996,109 @@ ColumnLayout {
     GlassDialog {
         id: historyDialog
         title: "Update-Verlauf"
-        width: Math.min(560, winWidth())
-        function winWidth() { return parent ? parent.width : 800 }
+        width: Math.min(620, winWidth())
+        function winWidth() { return parent ? parent.width - 48 : 620 }
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 8
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                SegmentedControl {
+                    model: ["Alle", "Kernwacht", "System"]
+                    currentIndex: root.historyFilter === "kernwacht" ? 1 : (root.historyFilter === "system" ? 2 : 0)
+                    onSelected: (i) => root.historyFilter = i === 1 ? "kernwacht" : (i === 2 ? "system" : "all")
+                }
+                AppleSearchField {
+                    Layout.fillWidth: true
+                    label: "Verlauf durchsuchen"
+                    placeholderText: "Suchen …"
+                    onTextEdited: (t) => root.historySearch = t
+                }
+            }
+
             Controls.ScrollView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 380
+                Layout.preferredHeight: 360
                 clip: true
                 ColumnLayout {
                     width: parent.width
                     spacing: 6
                     Repeater {
-                        model: root.historyEntries
-                        delegate: RowLayout {
+                        model: root.filteredHistory
+                        delegate: Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
-                            spacing: 10
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Text {
-                                    text: modelData.title + (modelData.count ? " (" + modelData.count + ")" : "")
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(13 * Theme.fontScale)
-                                    color: Theme.textPrimary
-                                    elide: Text.ElideRight
+                            implicitHeight: histRow.implicitHeight + 14
+                            radius: Theme.radiusSmall
+                            color: Theme.surfaceGrouped
+                            border.color: Theme.hairline
+                            border.width: 1
+
+                            RowLayout {
+                                id: histRow
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 10
+                                ColumnLayout {
                                     Layout.fillWidth: true
+                                    spacing: 1
+                                    RowLayout {
+                                        spacing: 6
+                                        Text {
+                                            text: modelData.title + (modelData.count ? " (" + modelData.count + ")" : "")
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(13 * Theme.fontScale)
+                                            font.weight: Font.Medium
+                                            color: Theme.textPrimary
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Rectangle {
+                                            visible: !!(modelData.kind && modelData.kind.length > 0)
+                                            implicitWidth: kindTxt.implicitWidth + 10
+                                            implicitHeight: 17
+                                            radius: 8.5
+                                            color: modelData.source_type === "kernwacht"
+                                                ? Theme.accentSoft : Theme.surfaceHover
+                                            Text {
+                                                id: kindTxt
+                                                anchors.centerIn: parent
+                                                text: modelData.kind || ""
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(10 * Theme.fontScale)
+                                                font.weight: Font.DemiBold
+                                                color: modelData.source_type === "kernwacht"
+                                                    ? Theme.accent : Theme.textSecondary
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        visible: !!(modelData.detail && modelData.detail.length > 0)
+                                        text: modelData.detail
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(11 * Theme.fontScale)
+                                        color: Theme.textSecondary
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
                                 }
                                 Text {
-                                    visible: !!(modelData.detail && modelData.detail.length > 0)
-                                    text: modelData.detail
+                                    text: modelData.date || ""
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(11 * Theme.fontScale)
+                                    font.pixelSize: Math.round(11.5 * Theme.fontScale)
                                     color: Theme.textSecondary
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
                                 }
-                            }
-                            Text {
-                                text: modelData.date || ""
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(12 * Theme.fontScale)
-                                color: Theme.textSecondary
                             }
                         }
                     }
                     Text {
-                        visible: root.historyEntries.length === 0
-                        text: "Der Verlauf wird geladen … oder es wurde noch nichts installiert."
+                        visible: root.filteredHistory.length === 0
+                        text: root.historyEntries.length === 0
+                            ? "Der Verlauf wird geladen … oder es wurde noch nichts installiert."
+                            : "Keine Einträge für diesen Filter gefunden."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -1658,6 +2108,17 @@ ColumnLayout {
         }
         footer: RowLayout {
             spacing: 8
+            PillButton {
+                text: "Kopieren"
+                enabled: root.filteredHistory.length > 0
+                onClicked: {
+                    var txt = root.filteredHistory.map(function (e) {
+                        return (e.date || "") + " · " + (e.title || "") + (e.detail ? " (" + e.detail + ")" : "")
+                    }).join("\n")
+                    if (backend && backend.copyText(txt))
+                        root.toastRequested("Verlauf kopiert", false)
+                }
+            }
             Item { Layout.fillWidth: true }
             PillButton { text: "Schließen"; onClicked: historyDialog.reject() }
         }

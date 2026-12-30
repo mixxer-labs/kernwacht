@@ -311,6 +311,62 @@ def parse_rustup_check(text: str) -> list[dict]:
     return items
 
 
+def parse_pipx_list(text: str) -> list[dict]:
+    """Parst `pipx list --json` in installierte Python-CLI-Werkzeuge."""
+    try:
+        data = json.loads(text or "")
+    except (ValueError, TypeError):
+        return []
+    venvs = data.get("venvs", {}) if isinstance(data, dict) else {}
+    if not isinstance(venvs, dict):
+        return []
+    items = []
+    for pkg, info in venvs.items():
+        if not isinstance(pkg, str) or not valid_pkg_name(pkg) or not isinstance(info, dict):
+            continue
+        meta = info.get("metadata", {}) or {}
+        main_pkg = meta.get("main_package", {}) or {}
+        ver = str(main_pkg.get("package_version") or "").strip()
+        if not ver:
+            continue
+        items.append({
+            "name": pkg,
+            "current": ver,
+            "source": "pipx",
+            "kind": "tool",
+            "icon": "python",
+            "id": f"pipx:{pkg}",
+        })
+    items.sort(key=lambda it: it["name"].lower())
+    return items
+
+
+def parse_snap_refresh_list(text: str) -> list[dict]:
+    """Parst `snap refresh --list` (überspringt Kopfzeile und 'All snaps up to date.')."""
+    items = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s or s.lower().startswith(("name ", "all snaps up to date")):
+            continue
+        parts = s.split()
+        if len(parts) < 2 or not valid_pkg_name(parts[0]):
+            continue
+        items.append({
+            "name": parts[0],
+            "version": parts[1],
+            "current": "",
+            "source": "snap",
+            "kind": "standalone",
+            "icon": parts[0],
+            "id": f"snap:{parts[0]}",
+            "manual": True,
+            "auto_install": False,
+            "hint": f"Im Terminal aktualisieren: sudo snap refresh {parts[0]}",
+        })
+    items.sort(key=lambda it: it["name"].lower())
+    return items
+
+
 def _appimage_display_name(filename: str) -> str:
     raw = filename[:-9] if filename.lower().endswith(".appimage") else filename
     raw = re.sub(r"[-_](?:x86_64|amd64|aarch64|arm64)$", "", raw, flags=re.I)
@@ -1112,8 +1168,30 @@ class UpdaterService(QObject):
                     errors_r.append("Die Rust-Toolchains konnten nicht geprüft werden.")
             return items_r, skipped_r, errors_r
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            parts = list(pool.map(lambda fn: fn(), (_npm, _cargo, _rustup)))
+        def _pipx():
+            items_p: list[dict] = []
+            skipped_p: list[str] = []
+            errors_p: list[str] = []
+            pipx_bin = tool_binary("pipx")
+            if not pipx_bin:
+                return items_p, skipped_p, errors_p  # Optional: nicht als übersprungen nerven
+            try:
+                r = run([pipx_bin, "list", "--json"], timeout=45)
+                if r.returncode != 0:
+                    return items_p, skipped_p, errors_p
+                installed = parse_pipx_list(r.stdout)[:20]
+                for it in installed:
+                    latest = self._pypi_latest_version(it["name"])
+                    if latest and latest != it.get("current") and is_newer_version(latest, it.get("current", "")):
+                        entry = dict(it)
+                        entry["version"] = latest
+                        items_p.append(entry)
+            except Exception:  # noqa: BLE001
+                errors_p.append("Die pipx-Werkzeuge konnten nicht geprüft werden.")
+            return items_p, skipped_p, errors_p
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            parts = list(pool.map(lambda fn: fn(), (_npm, _cargo, _rustup, _pipx)))
         items: list[dict] = []
         skipped: list[str] = []
         errors: list[str] = []
@@ -1123,6 +1201,28 @@ class UpdaterService(QObject):
             errors.extend(part_errors)
         items.sort(key=lambda it: (it.get("source", ""), it.get("name", "").lower()))
         return items, skipped, errors
+
+    def _pypi_latest_version(self, name: str) -> str:
+        if not valid_pkg_name(name):
+            return ""
+        cache_key = f"pypi:{name.lower()}"
+        cached = _CRATE_CACHE.get(cache_key)
+        if cached and time.time() - cached[0] < _CRATE_CACHE_TTL:
+            return cached[1]
+        try:
+            req = urllib.request.Request(
+                f"https://pypi.org/pypi/{name}/json",
+                headers={"User-Agent": f"Kernwacht/{_APP_VERSION} (update check)"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+            info = data.get("info", {}) if isinstance(data, dict) else {}
+            version = str(info.get("version") or "").strip()
+        except (urllib.error.URLError, ValueError, OSError, TimeoutError):
+            return ""
+        if version:
+            _CRATE_CACHE[cache_key] = (time.time(), version)
+        return version
 
     def _crate_latest_version(self, name: str) -> str:
         if not valid_cargo_crate(name):
@@ -1393,6 +1493,16 @@ class UpdaterService(QObject):
         except Exception:  # noqa: BLE001
             pass
 
+        # --- Snap-Pakete (optional, nur wenn snap installiert ist) ---
+        snap_bin = which("snap")
+        if snap_bin:
+            try:
+                rs = run([snap_bin, "refresh", "--list"], timeout=45)
+                if rs.returncode == 0:
+                    items.extend(parse_snap_refresh_list(rs.stdout))
+            except Exception:  # noqa: BLE001
+                pass
+
         items.sort(key=lambda it: str(it.get("name", "")).lower())
         return items, errors
 
@@ -1508,6 +1618,7 @@ class UpdaterService(QObject):
             ("npm", "npm_update_one", valid_npm_package),
             ("cargo", "cargo_update_one", valid_cargo_crate),
             ("rustup", "rustup_update_one", valid_rustup_target),
+            ("pipx", "pipx_update_one", valid_pkg_name),
         )
         tool_items = result.get("tools", []) or []
         for source_key, step_kind, validator in tool_specs:

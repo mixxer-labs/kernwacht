@@ -2,23 +2,26 @@ import QtQuick
 import QtQuick.Layouts
 import Kernwacht
 
-// Apple-Style abgerundete Checkbox mit weichem Häkchen und Druck-Animation.
-// Zugänglich: Tastatur (Tab + Leertaste/Enter), Fokus-Ring, Screenreader.
-// Zustand nie selbst setzen — nur toggled(!checked) emittieren.
+// Abgerundete Checkbox mit federndem Häkchen-Pop und sauberem Tastatur-Fokus.
 Item {
     id: root
     property bool checked: false
     property string text: ""
     property string accessibleName: ""
+    property bool showFocusRing: false
+    property bool _fromMouse: false
     signal toggled(bool checked)
 
     implicitWidth: row.implicitWidth
     implicitHeight: Math.max(22, row.implicitHeight)
-    focus: true
     activeFocusOnTab: enabled
     Accessible.role: Accessible.CheckBox
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : (root.text.length > 0 ? root.text : "Auswahl")
     Accessible.checked: root.checked
+    onActiveFocusChanged: {
+        showFocusRing = activeFocus && !_fromMouse
+        if (!activeFocus) _fromMouse = false
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -27,7 +30,7 @@ Item {
         color: "transparent"
         border.color: Theme.accent
         border.width: 2
-        visible: root.activeFocus
+        visible: root.activeFocus && root.showFocusRing
     }
 
     RowLayout {
@@ -42,20 +45,33 @@ Item {
             radius: 6
             color: root.checked ? Theme.accent
                  : ma.containsMouse ? Theme.surfaceHover : Theme.surfaceGrouped
-            border.color: root.checked ? Theme.accent : Theme.hairlineEffective
+            border.color: root.checked ? Qt.lighter(Theme.accent, 1.15)
+                        : (ma.containsMouse ? Theme.hairlineStrong : Theme.hairlineEffective)
             border.width: 1
-            scale: ma.pressed ? 0.90 : 1.0
+            scale: ma.pressed ? 0.85 : (ma.containsMouse ? 1.07 : 1.0)
 
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
-            Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
-            Behavior on scale { SpringAnimation { spring: Theme.springPress; damping: Theme.springPressDamping; epsilon: Theme.springEpsilon } }
+            Behavior on color { ColorAnimation { duration: 150; easing.type: Theme.easingSmooth } }
+            Behavior on border.color { ColorAnimation { duration: 150; easing.type: Theme.easingSmooth } }
+            Behavior on scale {
+                SpringAnimation {
+                    spring: Theme.springPop
+                    damping: Theme.springPopDamping
+                    epsilon: Theme.springEpsilon
+                }
+            }
 
             Canvas {
                 anchors.fill: parent
                 opacity: root.checked ? 1.0 : 0.0
-                scale: root.checked ? 1.0 : 0.6
-                Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-                Behavior on scale { SpringAnimation { spring: Theme.springPress; damping: Theme.springPressDamping; epsilon: Theme.springEpsilon } }
+                scale: root.checked ? 1.0 : 0.35
+                Behavior on opacity { NumberAnimation { duration: 140; easing.type: Theme.easingSmooth } }
+                Behavior on scale {
+                    SpringAnimation {
+                        spring: Theme.springPop
+                        damping: Theme.springPopDamping
+                        epsilon: Theme.springEpsilon
+                    }
+                }
                 onPaint: {
                     var ctx = getContext("2d")
                     ctx.reset()
@@ -64,8 +80,8 @@ Item {
                     ctx.lineCap = "round"
                     ctx.lineJoin = "round"
                     ctx.beginPath()
-                    ctx.moveTo(5.5, 10.3)
-                    ctx.lineTo(8.6, 13.4)
+                    ctx.moveTo(5.4, 10.2)
+                    ctx.lineTo(8.5, 13.3)
                     ctx.lineTo(14.6, 6.8)
                     ctx.stroke()
                 }
@@ -78,21 +94,20 @@ Item {
             text: root.text
             font.family: Theme.fontFamily
             font.pixelSize: Math.round(13 * Theme.fontScale)
-            color: Theme.text
+            color: Theme.textPrimary
         }
     }
 
     MouseArea {
         id: ma
         anchors.fill: parent
-        // Mindestens 44px hohe Trefffläche
-        height: Math.max(44, parent.height)
+        height: Math.max(40, parent.height)
         anchors.verticalCenter: parent.verticalCenter
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         enabled: root.enabled
         onClicked: {
-            root.forceActiveFocus()
+            root.showFocusRing = false
             root.toggled(!root.checked)
         }
     }

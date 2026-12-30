@@ -43,7 +43,29 @@ _SYSTEM_NAMES = {
     "akonadi", "tracker", "tracker-miner", "at-spi2-registryd", "at-spi-bus-launcher",
     "gpg-agent", "ssh-agent", "gnome-keyring-daemon", "xwayland", "Xorg",
     "bash", "zsh", "fish", "sh", "dash", "tmux", "screen",
+    # KDE / Desktop-Hintergrundhelfer, die keine offenen Benutzer-Apps sind
+    "polkit-kde-authentication-agent", "plasma-keyboard", "kactivitymanagerd",
+    "kiod6", "kiod5", "ksecretd", "kaccess", "krunner", "ksplashqml",
+    "ksystemstats", "drkonqi", "gmenudbusmenuproxy", "xembedsniproxy",
+    "org_kde_powerdevil", "xdg-document-portal", "xdg-permission-store",
+    "kded5", "dconf-service", "ibus-daemon", "fcitx5", "fluidsynth",
+    "discovernotifier", "kalendarac", "kdeconnectd", "geoclue", "localsearch",
+    "maliit-keyboard", "kscreen_backend_launcher",
 }
+
+
+_HEX_ESCAPE_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
+
+
+def _unescape_systemd(name: str) -> str:
+    """Dekodiert systemd-Unit-Escapes wie 'antigravity\\x2dapp' → 'antigravity-app'."""
+    def _repl(m: re.Match) -> str:
+        try:
+            ch = chr(int(m.group(1), 16))
+            return ch if ch.isprintable() else ""
+        except ValueError:
+            return m.group(0)
+    return _HEX_ESCAPE_RE.sub(_repl, name or "")
 
 
 def parse_cgroup(text: str) -> str:
@@ -70,13 +92,14 @@ def parse_cgroup(text: str) -> str:
 def scope_to_app(scope: str) -> str:
     """Scope-Name → App-ID (z. B. 'app-org.gimp.GIMP-12345.scope' → 'org.gimp.GIMP').
 
+    Dekodiert außerdem systemd-Escapes (z. B. '\\x2d' → '-').
     Gibt "" zurück, wenn der Scope keine App ist (Dienste, Slizes, …).
     """
     if not scope:
         return ""
     m = _APP_SCOPE_RE.match(scope)
     if m:
-        return m.group(1)
+        return _unescape_systemd(m.group(1)).strip()
     return ""
 
 
@@ -195,10 +218,23 @@ def group_processes(procs: list[dict], own_pid: int | None = None) -> list[dict]
         is_user = bool(p.get("is_user", True))
 
         if app_id:
-            key = "app:" + app_id
-            display = names.get(base, app_id)
-            icon = app_id
-            kind = "app"
+            # systemd-Scope kann z. B. "antigravity-app" heißen, Executable "antigravity"
+            low_app = app_id.lower()
+            clean_key = app_id
+            if _is_systemish(low_app, is_user):
+                key = "system"
+                display = "System & Dienste"
+                icon = "utilities-system-monitor"
+                kind = "system"
+            else:
+                # Normalisiere bekannte "<name>-app" Scopes auf Desktop-Namen
+                display = (names.get(base)
+                           or names.get(app_id)
+                           or names.get(re.sub(r"-app$", "", low_app))
+                           or re.sub(r"[-_]+", " ", app_id).title() if "." not in app_id else app_id)
+                icon = icons.get(base) or icons.get(app_id) or icons.get(re.sub(r"-app$", "", low_app)) or app_id
+                key = "app:" + clean_key
+                kind = "app"
         elif is_user and not _is_systemish(base, is_user) and base:
             key = "exe:" + base.lower()
             display = names.get(base, base)
