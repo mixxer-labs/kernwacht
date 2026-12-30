@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Kernwacht
 
-// Schlanke Pill (Filter, Toggle, Chip) – mit optionalem Zähl-Badge & bouncy Feedback.
+// Sekundärer macOS-Button / Filter-Chip mit optionalem Punkt und Zähler.
 Item {
     id: root
     property string text: ""
@@ -14,10 +14,9 @@ Item {
     readonly property bool hasDot: dotColor.a > 0.01
     signal clicked()
 
-    implicitWidth: contentRow.implicitWidth + 26
-    implicitHeight: 34
-    scale: !root.enabled ? 1.0
-         : (ma.pressed ? 0.93 : (ma.containsMouse ? 1.03 : 1.0))
+    implicitWidth: contentRow.implicitWidth + 24
+    implicitHeight: 30
+    scale: !root.enabled ? 1.0 : (ma.pressed ? 0.96 : 1.0)
     Behavior on scale {
         SpringAnimation {
             spring: Theme.springPress
@@ -27,7 +26,7 @@ Item {
     }
     activeFocusOnTab: root.enabled
     Accessible.role: Accessible.Button
-    Accessible.name: root.text
+    Accessible.name: root.count >= 0 ? (root.text + " (" + root.count + ")") : root.text
     Accessible.checked: root.selected
     onActiveFocusChanged: {
         showFocusRing = activeFocus && !_fromMouse
@@ -37,7 +36,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -3
-        radius: height / 2
+        radius: Theme.radiusSmall + 3
         color: "transparent"
         border.color: Theme.accent
         border.width: 2
@@ -47,10 +46,12 @@ Item {
     Rectangle {
         id: bgRect
         anchors.fill: parent
-        radius: height / 2
+        radius: Theme.radiusSmall
         color: root.selected ? Theme.accent
-             : ma.containsMouse && root.enabled ? Theme.surfaceHover : Theme.surfaceGrouped
-        border.color: root.selected ? Qt.lighter(Theme.accent, 1.15)
+             : ma.pressed && root.enabled ? Theme.surfaceTrack
+             : ma.containsMouse && root.enabled ? Theme.surfaceHover
+             : Theme.surfaceControl
+        border.color: root.selected ? Qt.lighter(Theme.accent, 1.12)
                     : (ma.containsMouse && root.enabled ? Theme.hairlineStrong : Theme.hairlineEffective)
         border.width: 1
         Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
@@ -76,15 +77,16 @@ Item {
             font.pixelSize: Math.round(12.5 * Theme.fontScale)
             font.weight: root.selected ? Font.DemiBold : Font.Medium
             color: root.selected ? Theme.accentText
-                 : root.enabled ? Theme.textPrimary : Theme.textSecondary
+                 : root.enabled ? Theme.textPrimary : Theme.textTertiary
         }
 
         Rectangle {
             visible: root.count >= 0
-            implicitWidth: Math.max(18, cntLbl.implicitWidth + 9)
+            implicitWidth: Math.max(18, cntLbl.implicitWidth + 8)
             implicitHeight: 17
             radius: 8.5
-            color: root.selected ? Qt.rgba(1, 1, 1, 0.24) : Theme.surfaceHover
+            color: root.selected ? Qt.rgba(1, 1, 1, 0.24)
+                 : (Theme.dark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
             Text {
                 id: cntLbl
                 anchors.centerIn: parent
@@ -103,6 +105,7 @@ Item {
         hoverEnabled: true
         enabled: root.enabled
         cursorShape: Qt.PointingHandCursor
+        onPressed: { root._fromMouse = true; root.showFocusRing = false }
         onClicked: {
             root.showFocusRing = false
             root.clicked()

@@ -8,8 +8,8 @@ import Kernwacht
 
 Controls.ApplicationWindow {
     id: win
-    width: 1200
-    height: 790
+    width: 1220
+    height: 800
     minimumWidth: 760
     minimumHeight: 560
     visible: true
@@ -25,9 +25,7 @@ Controls.ApplicationWindow {
     property string toastText: ""
     property bool toastError: false
     property bool toastVisible: false
-    // Kompakte Sidebar bei schmalem Fenster (nur Icons, Badge bleibt sichtbar)
     readonly property bool compactSidebar: width < 960
-    // Loader-Keepalive: Ansichten einmal laden und behalten (Auswahl/Scroll/Suche bleiben)
     property bool loadedUpdates: true
     property bool loadedApps: false
     property bool loadedActivity: false
@@ -72,9 +70,117 @@ Controls.ApplicationWindow {
         }
     }
 
+    function openCommandPalette() {
+        palette.actions = buildPaletteActions()
+        palette.open()
+    }
+
+    function buildPaletteActions() {
+        var list = [
+            { id: "nav-updates", title: "Updates öffnen", group: "Navigation", icon: "updates", shortcut: "Strg+1", keywords: "aktualisieren system" },
+            { id: "nav-apps", title: "Apps öffnen", group: "Navigation", icon: "apps", shortcut: "Strg+2", keywords: "programme installiert" },
+            { id: "nav-discover", title: "Neue Apps entdecken", group: "Navigation", icon: "search", shortcut: "", keywords: "store flathub installieren" },
+            { id: "nav-activity", title: "Task-Manager öffnen", group: "Navigation", icon: "activity", shortcut: "Strg+3", keywords: "cpu ram prozesse" },
+            { id: "nav-activity-bg", title: "Hintergrund-Prozesse anzeigen", group: "Navigation", icon: "activity", shortcut: "", keywords: "dienste system" },
+            { id: "nav-settings", title: "Einstellungen öffnen", group: "Navigation", icon: "settings", shortcut: "Strg+,", keywords: "optionen polkit" },
+            { id: "upd-check", title: "Nach Updates suchen", group: "Updates", icon: "updates", shortcut: "Strg+R", keywords: "prüfen neu" },
+            { id: "upd-history", title: "Update-Verlauf öffnen", group: "Updates", icon: "clock", shortcut: "", keywords: "historie log" },
+            { id: "care-clean", title: "Speicher aufräumen", group: "Systemsteuerung", icon: "care", shortcut: "", keywords: "cache papierkorb bereinigen" },
+            { id: "theme-dark", title: "Design: Dunkel", group: "Darstellung", icon: "settings", shortcut: "", keywords: "dark mode" },
+            { id: "theme-light", title: "Design: Hell", group: "Darstellung", icon: "today", shortcut: "", keywords: "light mode" },
+            { id: "theme-system", title: "Design: System", group: "Darstellung", icon: "settings", shortcut: "", keywords: "automatisch" },
+            { id: "motion-toggle", title: reduceMotion ? "Animationen aktivieren" : "Reduzierte Bewegung aktivieren", group: "Barrierefreiheit", icon: "settings", shortcut: "", keywords: "motion" },
+            { id: "diag-copy", title: "Diagnosebericht kopieren", group: "Werkzeuge", icon: "shield", shortcut: "", keywords: "support info" },
+            { id: "shortcuts", title: "Tastaturkürzel anzeigen", group: "Hilfe", icon: "keyboard", shortcut: "Strg+/", keywords: "hotkeys" },
+            { id: "reboot", title: "Computer neu starten …", group: "Systemsteuerung", icon: "power", shortcut: "", keywords: "neustart reboot" }
+        ]
+        if (backend && backend.powerAvailable()) {
+            var profs = backend.powerChoices()
+            for (var i = 0; i < profs.length; i++) {
+                var p = String(profs[i])
+                var lbl = p === "power-saver" ? "Energiesparen"
+                        : (p === "balanced" ? "Ausbalanciert" : "Leistung")
+                list.push({
+                    id: "power-" + p,
+                    title: "Energieprofil: " + lbl,
+                    group: "Systemsteuerung",
+                    icon: "bolt",
+                    shortcut: "",
+                    keywords: "akku strom energie modus"
+                })
+            }
+        }
+        return list
+    }
+
+    function executePaletteAction(actionId) {
+        if (!backend) return
+        if (actionId === "nav-updates") win.currentIndex = 0
+        else if (actionId === "nav-apps") {
+            win.currentIndex = 1
+            if (appsLoader.item) appsLoader.item.mode = "installed"
+        } else if (actionId === "nav-discover") {
+            win.loadedApps = true
+            win.currentIndex = 1
+            Qt.callLater(function () { if (appsLoader.item) appsLoader.item.mode = "discover" })
+        } else if (actionId === "nav-activity") {
+            win.currentIndex = 2
+            if (actLoader.item) actLoader.item.tab = "apps"
+        } else if (actionId === "nav-activity-bg") {
+            win.loadedActivity = true
+            win.currentIndex = 2
+            Qt.callLater(function () { if (actLoader.item) actLoader.item.tab = "background" })
+        } else if (actionId === "nav-settings") {
+            win.currentIndex = 3
+            if (setLoader.item) setLoader.item.sectionFilter = "all"
+        } else if (actionId === "upd-check") {
+            win.currentIndex = 0
+            Qt.callLater(function () {
+                if (updLoader.item && updLoader.item.doCheck) updLoader.item.doCheck()
+                else backend.updates.check_async(true)
+            })
+        } else if (actionId === "upd-history") {
+            win.currentIndex = 0
+            Qt.callLater(function () {
+                if (updLoader.item && updLoader.item.openHistory) updLoader.item.openHistory()
+            })
+        } else if (actionId === "care-clean") {
+            win.loadedSettings = true
+            win.currentIndex = 3
+            Qt.callLater(function () {
+                if (setLoader.item) setLoader.item.sectionFilter = "care"
+                backend.cleaner.sizes_async()
+            })
+        } else if (actionId === "theme-dark") {
+            backend.settings.set("theme", "dark")
+            win.showToast("Dunkles Design aktiviert", false)
+        } else if (actionId === "theme-light") {
+            backend.settings.set("theme", "light")
+            win.showToast("Helles Design aktiviert", false)
+        } else if (actionId === "theme-system") {
+            backend.settings.set("theme", "system")
+            win.showToast("System-Design aktiviert", false)
+        } else if (actionId === "motion-toggle") {
+            var next = !win.reduceMotion
+            backend.settings.set("reduce_motion", next)
+            win.showToast(next ? "Reduzierte Bewegung aktiviert" : "Animationen aktiviert", false)
+        } else if (actionId === "diag-copy") {
+            if (backend.copyDiagnostics()) win.showToast("Diagnose in die Zwischenablage kopiert", false)
+            else win.showToast("Diagnose konnte nicht kopiert werden", true)
+        } else if (actionId === "shortcuts") {
+            shortcutsDialog.open()
+        } else if (actionId === "reboot") {
+            globalRestartDialog.open()
+        } else if (actionId.indexOf("power-") === 0) {
+            var prof = actionId.slice(6)
+            var ok = backend.powerSet(prof)
+            win.showToast(ok ? "Energieprofil geändert" : "Energieprofil konnte nicht geändert werden", !ok)
+        }
+    }
+
     Timer {
         id: toastTimer
-        interval: Math.min(10000, Math.max(3200, 900 + 42 * win.toastText.length))
+        interval: Math.min(10000, Math.max(3000, 900 + 40 * win.toastText.length))
         onTriggered: win.toastVisible = false
     }
 
@@ -82,11 +188,12 @@ Controls.ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.currentIndex = 1 }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.currentIndex = 2 }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.currentIndex = 3 }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.currentIndex = 3 }
+    Shortcut { sequence: "Ctrl+K"; onActivated: win.openCommandPalette() }
+    Shortcut { sequence: "Ctrl+/"; onActivated: shortcutsDialog.open() }
     Shortcut { sequence: "Ctrl+R"; onActivated: win.refreshCurrentView() }
     Shortcut { sequence: "F5"; onActivated: win.refreshCurrentView() }
 
-    // Der Monitor läuft NUR im Task-Manager bei sichtbarem, aktivem Fenster.
-    // Sonst: 0 % Hintergrund-CPU.
     readonly property bool monitorShouldRun: win.active
         && win.visibility !== Window.Hidden
         && win.visibility !== Window.Minimized
@@ -158,107 +265,55 @@ Controls.ApplicationWindow {
         }
     }
 
-    // ---------------------------------------------------------------- Hintergrund
-    // Tiefes Obsidian-Canvas mit sanften Ambient-Lichtflächen.
-    Item {
-        id: windowBg
-        anchors.fill: parent
-
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Theme.dark ? "#0D111A" : "#F7F8FC" }
-                GradientStop { position: 0.55; color: Theme.bg }
-                GradientStop { position: 1.0; color: Theme.dark ? "#06080D" : "#ECEFF6" }
-            }
-        }
-
-        Canvas {
-            id: ambientCanvas
-            anchors.fill: parent
-            onPaint: {
-                var ctx = getContext("2d")
-                ctx.reset()
-                function glow(x, y, r, color) {
-                    var g = ctx.createRadialGradient(x, y, 0, x, y, r)
-                    g.addColorStop(0, color)
-                    g.addColorStop(1, "transparent")
-                    ctx.fillStyle = g
-                    ctx.beginPath()
-                    ctx.arc(x, y, r, 0, Math.PI * 2)
-                    ctx.fill()
-                }
-                if (Theme.dark) {
-                    glow(width * 0.80, height * 0.08, width * 0.44, "rgba(42,118,255,0.18)")
-                    glow(width * 0.06, height * 0.86, width * 0.36, "rgba(102,88,255,0.15)")
-                    glow(width * 0.52, height * 1.00, width * 0.34, "rgba(45,212,255,0.08)")
-                } else {
-                    glow(width * 0.82, height * 0.04, width * 0.42, "rgba(0,102,214,0.09)")
-                    glow(width * 0.06, height * 0.90, width * 0.34, "rgba(94,92,230,0.08)")
-                }
-            }
-            Component.onCompleted: requestPaint()
-            property bool watchedDark: Theme.dark
-            onWatchedDarkChanged: requestPaint()
-            onWidthChanged: paintTimer.restart()
-            onHeightChanged: paintTimer.restart()
-        }
-
-        Timer {
-            id: paintTimer
-            interval: 120
-            onTriggered: ambientCanvas.requestPaint()
-        }
-    }
-
-    // ---------------------------------------------------------------- Layout
+    // ---------------------------------------------------------------- macOS Split-View
     RowLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 16
+        spacing: 0
 
-        // --- Schwebende Liquid-Glass-Sidebar (strikt begrenzte Breite + Clip!) ---
-        GlassSurface {
+        // --- Seitenleiste (klassischer macOS-Dark-Mode: ruhig, flach, 1px Trennlinie) ---
+        Rectangle {
             id: sidebar
-            readonly property int targetW: win.compactSidebar ? 72 : Theme.sidebarWidth
+            readonly property int targetW: win.compactSidebar ? 68 : Theme.sidebarWidth
             Layout.preferredWidth: targetW
             Layout.minimumWidth: targetW
             Layout.maximumWidth: targetW
             Layout.fillHeight: true
-            radius: Theme.radiusSidebar
-            backgroundItem: windowBg
-            contentMargins: 11
+            color: Theme.sidebarBg
+            clip: true
 
             Behavior on Layout.preferredWidth {
                 NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth }
             }
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 10
-                clip: true
+            // Rechte 1-px-Trennlinie
+            Rectangle {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: 1
+                color: Theme.sidebarBorder
+            }
 
-                // Marken-Zeile (Layout.fillWidth erzwingt sauberes Elide statt Überlauf!)
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                anchors.rightMargin: 13
+                spacing: 8
+
+                // Marken-Zeile
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.leftMargin: win.compactSidebar ? 7 : 5
-                    Layout.rightMargin: 2
-                    Layout.topMargin: 4
+                    Layout.leftMargin: win.compactSidebar ? 4 : 4
+                    Layout.topMargin: 6
                     Layout.bottomMargin: 6
                     spacing: 10
 
                     Rectangle {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        radius: 11
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Theme.accent }
-                            GradientStop { position: 1.0; color: Theme.indigo }
-                        }
-                        border.color: Qt.rgba(1, 1, 1, 0.24)
-                        border.width: 1
-                        scale: brandMa.pressed ? 0.90 : (brandMa.containsMouse ? 1.06 : 1.0)
+                        Layout.preferredWidth: 34
+                        Layout.preferredHeight: 34
+                        radius: 9
+                        color: Theme.accent
+                        scale: brandMa.pressed ? 0.94 : 1.0
                         Behavior on scale {
                             SpringAnimation {
                                 spring: Theme.springPop
@@ -269,7 +324,7 @@ Controls.ApplicationWindow {
                         NavIcon {
                             anchors.centerIn: parent
                             name: "activity"
-                            width: 19; height: 19
+                            width: 18; height: 18
                             color: "#FFFFFF"
                         }
                         MouseArea {
@@ -285,12 +340,12 @@ Controls.ApplicationWindow {
                         visible: !win.compactSidebar
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        spacing: 1
+                        spacing: 0
                         Text {
                             Layout.fillWidth: true
                             text: "Kernwacht"
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(15.5 * Theme.fontScale)
+                            font.pixelSize: Math.round(14.5 * Theme.fontScale)
                             font.weight: Font.Bold
                             color: Theme.textPrimary
                             elide: Text.ElideRight
@@ -299,15 +354,89 @@ Controls.ApplicationWindow {
                             Layout.fillWidth: true
                             text: (backend && backend.distroShortName ? backend.distroShortName : "Linux")
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(11.5 * Theme.fontScale)
+                            font.pixelSize: Math.round(11 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
                     }
                 }
 
-                // Navigation: drei Bereiche oben, Einstellungen unten verankert.
-                // Die Glas-Linse gleitet elastisch (SpringAnimation).
+                // Spotlight-/Schnellbefehl-Trigger (Strg+K)
+                Rectangle {
+                    id: cmdTrigger
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    radius: Theme.radiusSmall
+                    color: cmdMa.containsMouse ? Theme.surfaceHover
+                         : (Theme.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.05))
+                    border.color: cmdTrigger.activeFocus && cmdTrigger.showFocusRing
+                        ? Theme.accent : Theme.hairline
+                    border.width: cmdTrigger.activeFocus && cmdTrigger.showFocusRing ? 2 : 1
+                    property bool showFocusRing: false
+                    property bool _fromMouse: false
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Schnellbefehle öffnen, Steuerung+K"
+                    onActiveFocusChanged: {
+                        showFocusRing = activeFocus && !_fromMouse
+                        if (!activeFocus) _fromMouse = false
+                    }
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            win.openCommandPalette()
+                            event.accepted = true
+                        }
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: win.compactSidebar ? 12 : 9
+                        anchors.rightMargin: win.compactSidebar ? 10 : 8
+                        spacing: 7
+                        NavIcon {
+                            name: "search"
+                            width: 14; height: 14
+                            color: Theme.textSecondary
+                        }
+                        Text {
+                            visible: !win.compactSidebar
+                            text: "Schnellbefehle …"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            color: Theme.textTertiary
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                        Rectangle {
+                            visible: !win.compactSidebar
+                            implicitWidth: cmdKeyTxt.implicitWidth + 8
+                            implicitHeight: 18
+                            radius: 4
+                            color: Theme.dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.06)
+                            Text {
+                                id: cmdKeyTxt
+                                anchors.centerIn: parent
+                                text: "Strg+K"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(9.5 * Theme.fontScale)
+                                color: Theme.textSecondary
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: cmdMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: { cmdTrigger._fromMouse = true; cmdTrigger.showFocusRing = false }
+                        onClicked: win.openCommandPalette()
+                    }
+                }
+
+                Item { Layout.preferredHeight: 4 }
+
+                // Navigation (oben: 3 Hauptbereiche, unten: Einstellungen)
                 Item {
                     id: navContainer
                     Layout.fillWidth: true
@@ -318,29 +447,14 @@ Controls.ApplicationWindow {
                         id: navLens
                         x: 0
                         width: parent.width
-                        height: 42
+                        height: 36
                         radius: Theme.radiusNavItem
                         color: Theme.navLens
                         border.color: Theme.navLensBorder
                         border.width: 1
-                        y: win.currentIndex === 3 ? (parent.height - 42) : win.currentIndex * 46
+                        y: win.currentIndex === 3 ? (parent.height - 36) : win.currentIndex * 40
                         Behavior on y {
-                            SpringAnimation {
-                                spring: Theme.springLens
-                                damping: Theme.springLensDamping
-                                epsilon: Theme.springEpsilon
-                            }
-                        }
-                        // Feine Lichtkante auf der aktiven Nav-Linse
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            anchors.topMargin: 1
-                            height: 1
-                            color: Qt.rgba(1, 1, 1, Theme.dark ? 0.25 : 0.7)
+                            NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth }
                         }
                     }
 
@@ -361,13 +475,13 @@ Controls.ApplicationWindow {
 
                         Loader {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 42
+                            Layout.preferredHeight: 36
                             sourceComponent: navItemDelegate2
                         }
                     }
                 }
 
-                // Fußzeile mit lebendigem Status-Punkt & Versionshinweis
+                // Fußzeile (Status + Version + Shortcuts)
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
@@ -378,7 +492,7 @@ Controls.ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.leftMargin: win.compactSidebar ? 18 : 6
+                        Layout.leftMargin: win.compactSidebar ? 17 : 6
                         Layout.rightMargin: 4
                         Layout.bottomMargin: 2
                         spacing: 8
@@ -388,12 +502,6 @@ Controls.ApplicationWindow {
                             radius: 4
                             color: win.updateCount > 0 ? Theme.warn : Theme.ok
                             Behavior on color { ColorAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
-                            SequentialAnimation on opacity {
-                                running: win.updateCount > 0 && !Theme.reduceMotion
-                                loops: Animation.Infinite
-                                NumberAnimation { to: 0.45; duration: 1100; easing.type: Easing.InOutSine }
-                                NumberAnimation { to: 1.0; duration: 1100; easing.type: Easing.InOutSine }
-                            }
                         }
                         Text {
                             visible: !win.compactSidebar
@@ -418,68 +526,69 @@ Controls.ApplicationWindow {
             }
         }
 
-        // --- Inhalt (4 Ansichten mit Keepalive + sanftem Einfliegen) ---
-        StackLayout {
+        // --- Inhalt (4 Ansichten mit Keepalive & ruhigem Übergang) ---
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: win.currentIndex
             clip: true
 
-            Loader {
-                id: updLoader
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                active: win.loadedUpdates
-                enabled: win.currentIndex === 0
-                opacity: win.currentIndex === 0 ? 1 : 0
-                transform: Translate {
-                    y: win.currentIndex === 0 ? 0 : (Theme.reduceMotion ? 0 : 10)
-                    Behavior on y { SpringAnimation { spring: Theme.springEnter; damping: Theme.springEnterDamping; epsilon: 0.2 } }
+            StackLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 22
+                anchors.rightMargin: 22
+                anchors.bottomMargin: 12
+                currentIndex: win.currentIndex
+
+                Loader {
+                    id: updLoader
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: win.loadedUpdates
+                    enabled: win.currentIndex === 0
+                    opacity: win.currentIndex === 0 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
+                    sourceComponent: UpdatesView {
+                        onToastRequested: (m, err) => win.showToast(m, err)
+                    }
                 }
-                Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
-                sourceComponent: UpdatesView { onToastRequested: (m, err) => win.showToast(m, err) }
-            }
-            Loader {
-                id: appsLoader
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                active: win.loadedApps
-                enabled: win.currentIndex === 1
-                opacity: win.currentIndex === 1 ? 1 : 0
-                transform: Translate {
-                    y: win.currentIndex === 1 ? 0 : (Theme.reduceMotion ? 0 : 10)
-                    Behavior on y { SpringAnimation { spring: Theme.springEnter; damping: Theme.springEnterDamping; epsilon: 0.2 } }
+                Loader {
+                    id: appsLoader
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: win.loadedApps
+                    enabled: win.currentIndex === 1
+                    opacity: win.currentIndex === 1 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
+                    sourceComponent: AppsView {
+                        onToastRequested: (m, err) => win.showToast(m, err)
+                    }
                 }
-                Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
-                sourceComponent: AppsView { onToastRequested: (m, err) => win.showToast(m, err) }
-            }
-            Loader {
-                id: actLoader
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                active: win.loadedActivity
-                enabled: win.currentIndex === 2
-                opacity: win.currentIndex === 2 ? 1 : 0
-                transform: Translate {
-                    y: win.currentIndex === 2 ? 0 : (Theme.reduceMotion ? 0 : 10)
-                    Behavior on y { SpringAnimation { spring: Theme.springEnter; damping: Theme.springEnterDamping; epsilon: 0.2 } }
+                Loader {
+                    id: actLoader
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: win.loadedActivity
+                    enabled: win.currentIndex === 2
+                    opacity: win.currentIndex === 2 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
+                    sourceComponent: ActivityView {
+                        onToastRequested: (m, err) => win.showToast(m, err)
+                    }
                 }
-                Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
-                sourceComponent: ActivityView { onToastRequested: (m, err) => win.showToast(m, err) }
-            }
-            Loader {
-                id: setLoader
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                active: win.loadedSettings
-                enabled: win.currentIndex === 3
-                opacity: win.currentIndex === 3 ? 1 : 0
-                transform: Translate {
-                    y: win.currentIndex === 3 ? 0 : (Theme.reduceMotion ? 0 : 10)
-                    Behavior on y { SpringAnimation { spring: Theme.springEnter; damping: Theme.springEnterDamping; epsilon: 0.2 } }
+                Loader {
+                    id: setLoader
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: win.loadedSettings
+                    enabled: win.currentIndex === 3
+                    opacity: win.currentIndex === 3 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
+                    sourceComponent: SettingsView {
+                        onToastRequested: (m, err) => win.showToast(m, err)
+                        onShortcutsRequested: shortcutsDialog.open()
+                        onPaletteRequested: win.openCommandPalette()
+                    }
                 }
-                Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
-                sourceComponent: SettingsView { onToastRequested: (m, err) => win.showToast(m, err) }
             }
         }
     }
@@ -487,7 +596,7 @@ Controls.ApplicationWindow {
     // Badge-Pop-Animation bei neuen Updates
     SequentialAnimation {
         id: badgePopAnim
-        PropertyAction { target: win; property: "_badgeScale"; value: 1.28 }
+        PropertyAction { target: win; property: "_badgeScale"; value: 1.22 }
         SpringAnimation {
             target: win
             property: "_badgeScale"
@@ -510,7 +619,7 @@ Controls.ApplicationWindow {
             property bool showFocusRing: false
             property bool _fromMouse: false
             Layout.fillWidth: true
-            implicitHeight: 42
+            implicitHeight: 36
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: modelData.label + ", Steuerung+" + (index + 1)
@@ -524,16 +633,7 @@ Controls.ApplicationWindow {
                     event.accepted = true
                 }
             }
-            scale: navMa.pressed ? 0.96 : 1.0
-            Behavior on scale {
-                SpringAnimation {
-                    spring: Theme.springPress
-                    damping: Theme.springPressDamping
-                    epsilon: Theme.springEpsilon
-                }
-            }
 
-            // Subtiles Hover-Fill (nur bei nicht-aktiver Zeile)
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.radiusNavItem
@@ -541,7 +641,6 @@ Controls.ApplicationWindow {
                 Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
             }
 
-            // Fokus-Ring ausschließlich bei Tastatur-Navigation
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
@@ -554,31 +653,22 @@ Controls.ApplicationWindow {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: win.compactSidebar ? 16 : 12
+                anchors.leftMargin: win.compactSidebar ? 12 : 10
                 anchors.rightMargin: win.compactSidebar ? 8 : 10
                 spacing: 10
 
                 NavIcon {
                     name: modelData.icon
-                    width: 18; height: 18
+                    width: 17; height: 17
                     color: navItem.isCurrent ? Theme.accent
                          : (navMa.containsMouse ? Theme.textPrimary : Theme.subtext)
-                    opacity: navItem.isCurrent || navMa.containsMouse ? 1.0 : 0.82
-                    scale: navItem.isCurrent && !Theme.reduceMotion ? 1.08 : 1.0
                     Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
-                    Behavior on scale {
-                        SpringAnimation {
-                            spring: Theme.springPop
-                            damping: Theme.springPopDamping
-                            epsilon: Theme.springEpsilon
-                        }
-                    }
                 }
                 Text {
                     visible: !win.compactSidebar
                     text: modelData.label
                     font.family: Theme.fontFamily
-                    font.pixelSize: Math.round(13.5 * Theme.fontScale)
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     font.weight: navItem.isCurrent ? Font.DemiBold : Font.Medium
                     color: navItem.isCurrent || navMa.containsMouse ? Theme.textPrimary : Theme.subtext
                     Layout.fillWidth: true
@@ -587,8 +677,8 @@ Controls.ApplicationWindow {
                 }
                 Rectangle {
                     visible: index === 0 && win.updateCount > 0 && !win.compactSidebar
-                    implicitWidth: Math.max(22, badgeCountText.implicitWidth + 12)
-                    implicitHeight: 20
+                    implicitWidth: Math.max(20, badgeCountText.implicitWidth + 10)
+                    implicitHeight: 18
                     radius: Theme.radiusPill
                     color: Theme.accent
                     scale: win._badgeScale
@@ -597,24 +687,23 @@ Controls.ApplicationWindow {
                         anchors.centerIn: parent
                         text: win.updateCount > 99 ? "99+" : String(win.updateCount)
                         font.family: Theme.fontFamily
-                        font.pixelSize: Math.round(11 * Theme.fontScale)
+                        font.pixelSize: Math.round(10.5 * Theme.fontScale)
                         font.weight: Font.Bold
                         color: "#FFFFFF"
                     }
                 }
             }
 
-            // Kompakter Eck-Punkt im eingeklappten Zustand
             Rectangle {
                 visible: index === 0 && win.updateCount > 0 && win.compactSidebar
-                width: 9; height: 9; radius: 4.5
+                width: 8; height: 8; radius: 4
                 color: Theme.accent
-                border.color: Theme.bg
+                border.color: Theme.sidebarBg
                 border.width: 1.5
                 anchors.top: parent.top
                 anchors.right: parent.right
-                anchors.topMargin: 7
-                anchors.rightMargin: 9
+                anchors.topMargin: 6
+                anchors.rightMargin: 8
                 scale: win._badgeScale
             }
 
@@ -623,6 +712,7 @@ Controls.ApplicationWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                onPressed: { navItem._fromMouse = true; navItem.showFocusRing = false }
                 onClicked: {
                     navItem.showFocusRing = false
                     win.currentIndex = index
@@ -640,7 +730,7 @@ Controls.ApplicationWindow {
             property bool showFocusRing: false
             property bool _fromMouse: false
             Layout.fillWidth: true
-            implicitHeight: 42
+            implicitHeight: 36
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: "Einstellungen, Steuerung+4"
@@ -652,14 +742,6 @@ Controls.ApplicationWindow {
                 if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     win.currentIndex = 3
                     event.accepted = true
-                }
-            }
-            scale: navMa2.pressed ? 0.96 : 1.0
-            Behavior on scale {
-                SpringAnimation {
-                    spring: Theme.springPress
-                    damping: Theme.springPressDamping
-                    epsilon: Theme.springEpsilon
                 }
             }
 
@@ -682,31 +764,22 @@ Controls.ApplicationWindow {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: win.compactSidebar ? 16 : 12
+                anchors.leftMargin: win.compactSidebar ? 12 : 10
                 anchors.rightMargin: win.compactSidebar ? 8 : 10
                 spacing: 10
 
                 NavIcon {
                     name: "settings"
-                    width: 18; height: 18
+                    width: 17; height: 17
                     color: navItem2.isCurrent ? Theme.accent
                          : (navMa2.containsMouse ? Theme.textPrimary : Theme.subtext)
-                    opacity: navItem2.isCurrent || navMa2.containsMouse ? 1.0 : 0.82
-                    rotation: navItem2.isCurrent && !Theme.reduceMotion ? 30 : 0
                     Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
-                    Behavior on rotation {
-                        SpringAnimation {
-                            spring: Theme.springPop
-                            damping: Theme.springPopDamping
-                            epsilon: 0.2
-                        }
-                    }
                 }
                 Text {
                     visible: !win.compactSidebar
                     text: "Einstellungen"
                     font.family: Theme.fontFamily
-                    font.pixelSize: Math.round(13.5 * Theme.fontScale)
+                    font.pixelSize: Math.round(13 * Theme.fontScale)
                     font.weight: navItem2.isCurrent ? Font.DemiBold : Font.Medium
                     color: navItem2.isCurrent || navMa2.containsMouse ? Theme.textPrimary : Theme.subtext
                     Layout.fillWidth: true
@@ -720,6 +793,7 @@ Controls.ApplicationWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                onPressed: { navItem2._fromMouse = true; navItem2.showFocusRing = false }
                 onClicked: {
                     navItem2.showFocusRing = false
                     win.currentIndex = 3
@@ -728,19 +802,20 @@ Controls.ApplicationWindow {
         }
     }
 
-    // --- Schwebender Glass-Toast (oben mittig, bouncy + klickbar zum Schließen) ---
-    GlassSurface {
+    // --- Schwebender Toast (ruhig, macOS-Stil) ---
+    Rectangle {
         id: toastPill
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: win.toastVisible ? 18 : -48
+        anchors.topMargin: win.toastVisible ? 16 : -48
         opacity: win.toastVisible ? 1 : 0
-        scale: win.toastVisible ? 1.0 : 0.90
         visible: opacity > 0.01
+        implicitWidth: toastRow.implicitWidth + 24
+        implicitHeight: toastRow.implicitHeight + 16
         radius: Theme.radiusPill
-        backgroundItem: windowBg
-        elevated: true
-        contentMargins: 11
+        color: Theme.glassSheetTop
+        border.color: Theme.hairlineStrong
+        border.width: 1
         z: 99
         Accessible.role: Accessible.AlertMessage
         Accessible.name: win.toastText
@@ -753,25 +828,19 @@ Controls.ApplicationWindow {
                 epsilon: 0.2
             }
         }
-        Behavior on scale {
-            SpringAnimation {
-                spring: Theme.springPop
-                damping: Theme.springPopDamping
-                epsilon: Theme.springEpsilon
-            }
-        }
 
         RowLayout {
-            Layout.alignment: Qt.AlignHCenter
+            id: toastRow
+            anchors.centerIn: parent
             spacing: 8
             Rectangle {
-                width: 20; height: 20; radius: 10
-                color: Qt.alpha(win.toastError ? Theme.danger : Theme.ok, 0.20)
+                width: 18; height: 18; radius: 9
+                color: Qt.alpha(win.toastError ? Theme.danger : Theme.ok, 0.18)
                 Text {
                     anchors.centerIn: parent
                     text: win.toastError ? "!" : "✓"
                     font.family: Theme.fontFamily
-                    font.pixelSize: Math.round(12 * Theme.fontScale)
+                    font.pixelSize: Math.round(11 * Theme.fontScale)
                     font.weight: Font.Bold
                     color: win.toastError ? Theme.danger : Theme.ok
                 }
@@ -779,7 +848,7 @@ Controls.ApplicationWindow {
             Text {
                 text: win.toastText
                 font.family: Theme.fontFamily
-                font.pixelSize: Math.round(13 * Theme.fontScale)
+                font.pixelSize: Math.round(12.5 * Theme.fontScale)
                 font.weight: Font.Medium
                 color: Theme.textPrimary
                 wrapMode: Text.WordWrap
@@ -787,7 +856,7 @@ Controls.ApplicationWindow {
             }
             Text {
                 text: "×"
-                font.pixelSize: Math.round(15 * Theme.fontScale)
+                font.pixelSize: Math.round(14 * Theme.fontScale)
                 color: Theme.textSecondary
                 Layout.leftMargin: 4
                 MouseArea {
@@ -795,6 +864,46 @@ Controls.ApplicationWindow {
                     anchors.margins: -6
                     cursorShape: Qt.PointingHandCursor
                     onClicked: win.toastVisible = false
+                }
+            }
+        }
+    }
+
+    // --- Globale Overlays: Schnellbefehle, Tastaturkürzel, Neustart-Bestätigung ---
+    CommandPalette {
+        id: palette
+        onActionTriggered: (id) => win.executePaletteAction(id)
+    }
+
+    ShortcutsDialog {
+        id: shortcutsDialog
+    }
+
+    GlassDialog {
+        id: globalRestartDialog
+        title: "Jetzt neu starten?"
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            Text {
+                text: "Der Computer startet jetzt neu. Alle offenen Programme werden geschlossen – speichere deine Arbeit zuerst."
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(13 * Theme.fontScale)
+                color: Theme.textPrimary
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            PillButton { text: "Abbrechen"; onClicked: globalRestartDialog.reject() }
+            PrimaryButton {
+                destructive: true
+                text: "Neu starten"
+                onClicked: {
+                    globalRestartDialog.accept()
+                    if (backend && backend.helper) backend.helper.start("reboot", [])
                 }
             }
         }

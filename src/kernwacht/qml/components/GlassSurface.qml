@@ -3,8 +3,8 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Kernwacht
 
-// Echte Liquid-Glass-Fläche (Qt 6): Hintergrund-Unschärfe über
-// ShaderEffectSource + MultiEffect (blurMax konstant 32, niemals animiert).
+// Ruhige Frosted-Fläche (Qt 6): für Toast, schwebende Overlays und Panels.
+// Bei reduceTransparency oder fehlendem backgroundItem rein deckend.
 Item {
     id: root
     property Item backgroundItem: null
@@ -16,7 +16,6 @@ Item {
     implicitHeight: contentCol.implicitHeight + contentMargins * 2
     clip: true
 
-    // Quelle abkoppeln, bevor Qt Objekte löscht.
     Component.onDestruction: capture.sourceItem = null
 
     Rectangle {
@@ -47,34 +46,20 @@ Item {
         source: capture
         autoPaddingEnabled: false
         blurEnabled: !Theme.reduceTransparency
-        blurMax: 32
+        blurMax: 24
         maskEnabled: true
         maskSource: maskRect
     }
 
-    // Tönung + Border + Lichtkante oben (Specular Rim)
     Rectangle {
         id: tint
         anchors.fill: parent
         radius: root.radius
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: root.elevated ? Theme.glassSheetTop : Theme.glassFillTop }
-            GradientStop { position: 1.0; color: root.elevated ? Theme.glassSheetBottom : Theme.glassFillBottom }
-        }
-        border.color: Theme.glassBorder
-        border.width: 1
-    }
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.leftMargin: Math.min(root.radius, 22)
-        anchors.rightMargin: Math.min(root.radius, 22)
-        anchors.topMargin: 1
-        height: 1
-        color: Theme.glassSpecular
-        opacity: Theme.dark ? 0.65 : 0.9
+        color: root.elevated ? Theme.glassSheetTop
+             : (Theme.dark ? Qt.rgba(0.145, 0.145, 0.153, Theme.reduceTransparency ? 1.0 : 0.94)
+                           : Qt.rgba(1.0, 1.0, 1.0, Theme.reduceTransparency ? 1.0 : 0.92))
+        border.color: root.elevated ? Theme.hairlineStrong : Theme.glassBorder
+        border.width: root.radius > 0 ? 1 : 0
     }
 
     default property alias content: contentCol.data

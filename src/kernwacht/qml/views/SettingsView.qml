@@ -11,6 +11,8 @@ ColumnLayout {
     spacing: 12
 
     signal toastRequested(string msg, bool isError)
+    signal shortcutsRequested()
+    signal paletteRequested()
 
     property string themeMode: backend ? backend.settings.value("theme") || "dark" : "dark"
     property string bgInterval: backend ? backend.settings.value("background_interval") || "daily" : "daily"
@@ -25,11 +27,23 @@ ColumnLayout {
     property var topCaches: []
     property var cleanSel: ({})
     property var autostartEntries: []
+    property string autostartSearch: ""
+    property string refreshMode: backend ? backend.settings.value("refresh") || "standard" : "standard"
     property var powerList: []
     property string powerCurrent: ""
     property var appInfo: backend && backend.appUpdate ? backend.appUpdate.info : ({})
     property bool appAutoUpdate: backend ? backend.settings.value("app_updates_enabled") !== false : true
     property string textSize: backend ? backend.settings.value("text_size") || "standard" : "standard"
+
+    readonly property var filteredAutostart: {
+        var list = root.toArr(root.autostartEntries)
+        var q = root.autostartSearch.trim().toLowerCase()
+        if (!q.length) return list
+        return list.filter(function (e) {
+            return String(e.name || "").toLowerCase().indexOf(q) >= 0
+                || String(e.exec || "").toLowerCase().indexOf(q) >= 0
+        })
+    }
 
     function toArr(x) {
         if (!x) return []
@@ -97,6 +111,7 @@ ColumnLayout {
             root.notifications = backend.settings.value("notifications") !== false
             root.bgInterval = backend.settings.value("background_interval") || "daily"
             root.themeMode = backend.settings.value("theme") || "dark"
+            root.refreshMode = backend.settings.value("refresh") || "standard"
             root.appAutoUpdate = backend.settings.value("app_updates_enabled") !== false
             root.textSize = backend.settings.value("text_size") || "standard"
             if (backend.appUpdate) root.appInfo = backend.appUpdate.info
@@ -237,7 +252,7 @@ ColumnLayout {
                     }
                     Text {
                         visible: !!(root.appInfo && root.appInfo.message)
-                        text: root.appInfo ? root.appInfo.message : ""
+                        text: (root.appInfo && root.appInfo.message) ? String(root.appInfo.message) : ""
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(11 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -543,7 +558,37 @@ ColumnLayout {
                                 var keys = ["standard", "large", "extra"]
                                 root.textSize = keys[i]
                                 backend.settings.set("text_size", keys[i])
-                                Theme.fontScale = i === 2 ? 1.3 : (i === 1 ? 1.15 : 1.0)
+                                Theme.fontScale = i === 2 ? 1.25 : (i === 1 ? 1.12 : 1.0)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                text: "Task-Manager Aktualisierung"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
+                                color: Theme.textPrimary
+                            }
+                            Text {
+                                text: "Energiesparend schont den Akku auf Notebooks."
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
+                                color: Theme.textSecondary
+                            }
+                        }
+                        SegmentedControl {
+                            model: ["Standard (1,5 s)", "Sparsam (2,5 s)"]
+                            currentIndex: root.refreshMode === "eco" ? 1 : 0
+                            onSelected: (i) => {
+                                var k = i === 1 ? "eco" : "standard"
+                                root.refreshMode = k
+                                backend.settings.set("refresh", k)
                             }
                         }
                     }
@@ -643,6 +688,10 @@ ColumnLayout {
                                 Layout.fillWidth: true
                             }
                         }
+                        PillButton {
+                            text: "Neu messen"
+                            onClicked: if (backend) backend.cleaner.sizes_async()
+                        }
                         PrimaryButton {
                             text: "Jetzt aufräumen"
                             enabled: !(backend && backend.operationBusy) && root.cleanItems.length > 0
@@ -664,6 +713,25 @@ ColumnLayout {
                             font.pixelSize: Math.round(12 * Theme.fontScale)
                             color: Theme.textSecondary
                         }
+                    }
+
+                    RowLayout {
+                        visible: root.cleanItems.length > 0
+                        Layout.fillWidth: true
+                        spacing: 8
+                        PillButton {
+                            text: "Alle auswählen"
+                            onClicked: {
+                                var o = {}
+                                root.cleanItems.forEach(function (x) { o[x.id] = true })
+                                root.cleanSel = o
+                            }
+                        }
+                        PillButton {
+                            text: "Keine auswählen"
+                            onClicked: root.cleanSel = ({})
+                        }
+                        Item { Layout.fillWidth: true }
                     }
 
                     Repeater {
@@ -784,7 +852,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 10
                         Repeater {
-                            model: root.toArr(backend.powerChoices())
+                            model: backend ? root.toArr(backend.powerChoices()) : []
                             delegate: Rectangle {
                                 required property var modelData
                                 readonly property bool isSel: root.powerCurrent === modelData
@@ -871,6 +939,7 @@ ColumnLayout {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 8
                         Text {
                             text: "Apps beim Systemstart"
                             font.family: Theme.fontFamily
@@ -879,6 +948,10 @@ ColumnLayout {
                             color: Theme.textPrimary
                         }
                         Item { Layout.fillWidth: true }
+                        PillButton {
+                            text: "Ordner öffnen"
+                            onClicked: if (backend) backend.openPath(backend.autostartDir())
+                        }
                     }
                     Text {
                         text: "Weniger Autostart-Apps = schnellerer Start in den Tag. Du kannst jede App jederzeit wieder einschalten."
@@ -889,8 +962,17 @@ ColumnLayout {
                         Layout.fillWidth: true
                     }
 
+                    AppleSearchField {
+                        visible: root.autostartEntries.length > 5 || root.autostartSearch.length > 0
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 300
+                        label: "Autostart-Programme filtern"
+                        placeholderText: "Autostart durchsuchen …"
+                        onTextEdited: (t) => root.autostartSearch = t
+                    }
+
                     Repeater {
-                        model: root.autostartEntries
+                        model: root.filteredAutostart
                         delegate: RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
@@ -901,15 +983,26 @@ ColumnLayout {
                                 label: modelData.name
                                 iconSize: 32
                             }
-                            Text {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                text: modelData.name
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(13 * Theme.fontScale)
-                                color: Theme.textPrimary
-                                elide: Text.ElideRight
+                                spacing: 0
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13 * Theme.fontScale)
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: modelData.is_user ? "Benutzer" : "System"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                                    color: Theme.textTertiary
+                                }
                             }
                             AppleSwitch {
+                                accessibleName: modelData.name + " beim Systemstart"
                                 checked: modelData.enabled && !modelData.hidden
                                 onToggled: (on) => {
                                     var ok = backend.autostartSet(modelData.source_file, on)
@@ -924,8 +1017,8 @@ ColumnLayout {
                     }
 
                     Text {
-                        visible: root.autostartEntries.length === 0
-                        text: "Keine Autostart-Apps gefunden."
+                        visible: root.filteredAutostart.length === 0
+                        text: root.autostartEntries.length === 0 ? "Keine Autostart-Apps gefunden." : "Kein passender Autostart-Eintrag gefunden."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -981,7 +1074,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: "Tastatur: Strg+1…4 Bereiche · Strg+R / F5 aktualisieren · Strg+F suchen · Esc schließen."
+                        text: "Tastatur: Strg+K Schnellbefehle · Strg+1…4 Bereiche · Strg+, Einstellungen · Strg+/ Übersicht."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
@@ -992,6 +1085,14 @@ ColumnLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: 4
                         spacing: 8
+                        PillButton {
+                            text: "Schnellbefehle (Strg+K)"
+                            onClicked: root.paletteRequested()
+                        }
+                        PillButton {
+                            text: "Tastaturkürzel"
+                            onClicked: root.shortcutsRequested()
+                        }
                         PillButton {
                             visible: !(backend && backend.polkitInstalled) || !!(backend && backend.helperDrift)
                             text: "Polkit-Befehl kopieren"

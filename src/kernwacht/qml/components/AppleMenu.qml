@@ -2,38 +2,39 @@ import QtQuick
 import QtQuick.Controls as Controls
 import Kernwacht
 
-// Abgerundetes Liquid-Glass-Kontextmenü im Apple-Stil.
+// Abgerundetes Kontextmenü im macOS-Stil.
 Controls.Menu {
     id: root
-    padding: 6
+    padding: 5
 
     background: Rectangle {
-        implicitWidth: 210
-        radius: 12
+        implicitWidth: 220
+        radius: 10
         color: Theme.glassSheetTop
-        border.color: Theme.glassBorder
+        border.color: Theme.hairlineStrong
         border.width: 1
     }
 
     delegate: Controls.MenuItem {
         id: itemDelegate
-        implicitWidth: 200
-        implicitHeight: 32
+        implicitWidth: 210
+        implicitHeight: 30
 
         contentItem: Text {
             text: itemDelegate.text
             font.family: Theme.fontFamily
             font.pixelSize: Math.round(13 * Theme.fontScale)
-            color: itemDelegate.highlighted ? "#FFFFFF" : Theme.text
+            color: itemDelegate.highlighted ? "#FFFFFF"
+                 : (itemDelegate.enabled ? Theme.textPrimary : Theme.textTertiary)
             verticalAlignment: Text.AlignVCenter
             leftPadding: 10
             rightPadding: 10
         }
 
         background: Rectangle {
-            radius: 7
+            radius: 6
             color: itemDelegate.highlighted ? Theme.accent : "transparent"
-            Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: 90; easing.type: Easing.OutCubic } }
         }
     }
 }

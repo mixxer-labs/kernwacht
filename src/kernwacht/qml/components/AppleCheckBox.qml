@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Kernwacht
 
-// Abgerundete Checkbox mit federndem Häkchen-Pop und sauberem Tastatur-Fokus.
+// Ruhige macOS-Checkbox mit sauberem Häkchen und Tastatur-Fokus.
 Item {
     id: root
     property bool checked: false
@@ -13,7 +13,7 @@ Item {
     signal toggled(bool checked)
 
     implicitWidth: row.implicitWidth
-    implicitHeight: Math.max(22, row.implicitHeight)
+    implicitHeight: Math.max(20, row.implicitHeight)
     activeFocusOnTab: enabled
     Accessible.role: Accessible.CheckBox
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : (root.text.length > 0 ? root.text : "Auswahl")
@@ -26,7 +26,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -3
-        radius: 10
+        radius: 8
         color: "transparent"
         border.color: Theme.accent
         border.width: 2
@@ -36,22 +36,22 @@ Item {
     RowLayout {
         id: row
         anchors.verticalCenter: parent.verticalCenter
-        spacing: root.text.length > 0 ? 10 : 0
+        spacing: root.text.length > 0 ? 9 : 0
 
         Rectangle {
             id: box
-            width: 20
-            height: 20
-            radius: 6
+            width: 18
+            height: 18
+            radius: 5
             color: root.checked ? Theme.accent
-                 : ma.containsMouse ? Theme.surfaceHover : Theme.surfaceGrouped
-            border.color: root.checked ? Qt.lighter(Theme.accent, 1.15)
+                 : ma.containsMouse ? Theme.surfaceHover : Theme.surfaceControl
+            border.color: root.checked ? Qt.lighter(Theme.accent, 1.1)
                         : (ma.containsMouse ? Theme.hairlineStrong : Theme.hairlineEffective)
             border.width: 1
-            scale: ma.pressed ? 0.85 : (ma.containsMouse ? 1.07 : 1.0)
+            scale: ma.pressed ? 0.90 : 1.0
 
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Theme.easingSmooth } }
-            Behavior on border.color { ColorAnimation { duration: 150; easing.type: Theme.easingSmooth } }
+            Behavior on color { ColorAnimation { duration: 130; easing.type: Theme.easingSmooth } }
+            Behavior on border.color { ColorAnimation { duration: 130; easing.type: Theme.easingSmooth } }
             Behavior on scale {
                 SpringAnimation {
                     spring: Theme.springPop
@@ -63,8 +63,8 @@ Item {
             Canvas {
                 anchors.fill: parent
                 opacity: root.checked ? 1.0 : 0.0
-                scale: root.checked ? 1.0 : 0.35
-                Behavior on opacity { NumberAnimation { duration: 140; easing.type: Theme.easingSmooth } }
+                scale: root.checked ? 1.0 : 0.5
+                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Theme.easingSmooth } }
                 Behavior on scale {
                     SpringAnimation {
                         spring: Theme.springPop
@@ -76,13 +76,13 @@ Item {
                     var ctx = getContext("2d")
                     ctx.reset()
                     ctx.strokeStyle = "#FFFFFF"
-                    ctx.lineWidth = 2.2
+                    ctx.lineWidth = 2.0
                     ctx.lineCap = "round"
                     ctx.lineJoin = "round"
                     ctx.beginPath()
-                    ctx.moveTo(5.4, 10.2)
-                    ctx.lineTo(8.5, 13.3)
-                    ctx.lineTo(14.6, 6.8)
+                    ctx.moveTo(4.6, 9.2)
+                    ctx.lineTo(7.6, 12.1)
+                    ctx.lineTo(13.4, 6.0)
                     ctx.stroke()
                 }
                 Component.onCompleted: requestPaint()
@@ -101,11 +101,12 @@ Item {
     MouseArea {
         id: ma
         anchors.fill: parent
-        height: Math.max(40, parent.height)
+        height: Math.max(36, parent.height)
         anchors.verticalCenter: parent.verticalCenter
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         enabled: root.enabled
+        onPressed: { root._fromMouse = true; root.showFocusRing = false }
         onClicked: {
             root.showFocusRing = false
             root.toggled(!root.checked)

@@ -51,6 +51,16 @@ _SYSTEM_NAMES = {
     "kded5", "dconf-service", "ibus-daemon", "fcitx5", "fluidsynth",
     "discovernotifier", "kalendarac", "kdeconnectd", "geoclue", "localsearch",
     "maliit-keyboard", "kscreen_backend_launcher",
+    "srt-logger", "pv-adverb", "ydotoold", "x86_64-linux-gnu-srt-launcher-service",
+    "imsettings-daemon", "uresourced", "pressure-vessel", "bwrap", "fusermount3",
+    "startplasma-wayland", "kwalletd5", "klauncher", "kwin_wayland_wrapper",
+    "plasma_session", "gamemoded", "seapplet", "abrt-applet",
+    "xdg-desktop-portal-kde", "xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome",
+    "evolution-alarm-notify", "dbus-launch",
+    "srt-bwrap", "obexd", "kunifiedpush-distributor", "xsettingsd",
+    "sleep", "agent", "gvfsd-metadata", "evolution-source-registry",
+    "(sd-pam)", "sd-pam", "gameoverlayui", "steam-runtime-launch-client",
+    "srt-client-container", "crashhelper",
 }
 
 

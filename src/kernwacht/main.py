@@ -347,6 +347,27 @@ class Backend(QObject):
         except Exception:  # noqa: BLE001
             return False
 
+    @Slot(str, result=bool)
+    def openParentPath(self, path: str) -> bool:
+        """Öffnet den übergeordneten Ordner einer Datei im Dateimanager."""
+        try:
+            p = Path(str(path or "")).expanduser()
+            target = p.parent if p.suffix or p.is_file() else p
+            if not target.exists():
+                return False
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))))
+        except Exception:  # noqa: BLE001
+            return False
+
+    @Slot(result=str)
+    def autostartDir(self) -> str:
+        """Liefert den Benutzer-Autostart-Ordner (~/.config/autostart)."""
+        p = Path.home() / ".config" / "autostart"
+        p.mkdir(parents=True, exist_ok=True)
+        return str(p)
+
     # --- Versionsverwaltung (Überspringen / Einfrieren) --------------------
     @Slot(str, str, str, result=bool)
     def skipUpdateVersion(self, key: str, version: str, label: str = "") -> bool:

@@ -4,6 +4,58 @@
 
 Noch keine Änderungen.
 
+## 5.0.0 – 2026-12-30
+
+Ruhiger, echter Apple-Dark-Mode, Spotlight-Schnellbefehle (`Strg+K`), volles
+System-Kontrollzentrum und wichtige Bugfixes.
+
+- **Echter Apple Dark Mode (macOS-Stil):** Klassische, ruhige Farbpalette
+  (`#161618` Seitenleiste, `#1C1C1E` Canvas, `#252527` Gruppenkarten,
+  `#0A84FF` Akzent) mit integrierter Split-View und feiner 1-px-Trennlinie –
+  ohne grelle Ambient-Glows. Auch der Hellmodus folgt demselben sauberen Stil.
+- **Spotlight-Schnellbefehle (`Strg+K`):** Zentrale Befehls-Palette zum
+  sofortigen Steuern der gesamten App: Bereiche wechseln, nach Updates suchen,
+  Verlauf öffnen, Speicher aufräumen, Energieprofil umschalten, Design &
+  Bewegung ändern, Diagnose kopieren, Tastaturkürzel öffnen und neu starten.
+- **Zugänglichkeit & Tastaturbedienung:** Neue Kürzel `Strg+,` (Einstellungen)
+  und `Strg+/` (Tastaturkürzel-Übersicht); konsequentes Fokus-Ring-Handling
+  nur bei Tastatur-Navigation (`_fromMouse` korrigiert), vollständige
+  Screenreader-Namen und ruhigere Kontraste.
+- **Task-Manager als vollständiges Kontrollzentrum:** Neue Telemetrie-Leiste
+  mit Live-Netzwerk (↓/↑), Laufwerk-Aktivität (Lesen/Schreiben), GPU-Daten
+  (falls erkannt), Laufzeit & Kernel; Anzeige aller aktiven System-Hinweise
+  inkl. „Aufräumen“-Aktion; integrierter Speicher-Assistent für inaktive
+  Speicherfresser (`reclaimableList` / `reclaimProcesses`); Suche & Sortierung
+  (CPU/Speicher/Name) auch in „Geöffnete Apps“; Prozess-Priorität (`Nice`)
+  im `•••`-Menü; Laufwerke-Übersicht bei mehreren Mounts; sauberere
+  App-Gruppierung durch Filterung weiterer Session-/Hintergrundhelfer.
+- **Updates, Apps & Einstellungen erweitert:**
+  - `Updates`: `•••`-Optionen (Version überspringen / pausieren) auf allen
+    Update-Kategorien, „Ordner“-Button bei AppImages, automatisches
+    Aufklappen von „System & Sicherheit“ bei Suche und Empty-State mit
+    „Filter zurücksetzen“.
+  - `Apps`: Sortier-Button „Updates“, direktes „Installieren“ im
+    Entdecken-Tab, Kennung kopieren & Ordner öffnen im Detail-Dialog,
+    rechtsbündige Aktions-Buttons sowie Empty-State mit „Filter zurücksetzen“.
+  - `Einstellungen`: Monitor-Aktualisierungsrate (Standard 1,5 s / Sparsam
+    2,5 s), „Neu messen“ & „Alle/Keine“ beim Aufräumen, Autostart-Suche mit
+    Benutzer/System-Label und „Ordner öffnen“, sowie Schnellzugriffe auf
+    Schnellbefehle und Tastaturkürzel.
+- **Fehler behoben:**
+  - Ungültiges `Qt.transparent` in `Theme.qml` (führte bei „Weniger
+    Transparenz“ zu schwarzen Rahmen um aktive Navigations- und
+    Segmented-Auswahlen) durch `"transparent"` ersetzt.
+  - Inkonsistente Textgrößen-Skalierung zwischen `Main.qml` und
+    `SettingsView.qml` vereinheitlicht (`1.0 / 1.12 / 1.25`).
+  - `UpdatesView`: konsequente Nutzung von `activeTotalCount` statt
+    `result.total`, korrekte Berechnung von `sumSelectedSize()` nur für
+    ausgewählte Einträge und Original-Index-Fix beim Planen von
+    Eigenständig-/AppImage-Updates.
+  - `ActivityView`: doppelten toten Swap-Zweig repariert und redundante
+    ALL-CAPS-Labels entfernt.
+  - `SettingsView`: QML-Laufzeitwarnungen (`undefined` → `QString` und
+    fehlender `backend ?`-Guard bei `powerChoices()`) behoben.
+
 ## 4.0.0 – 2026-12-30
 
 Massives Design-, Animations- und Funktions-Upgrade: echtes Liquid Glass im

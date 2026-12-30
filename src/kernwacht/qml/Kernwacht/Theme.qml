@@ -1,11 +1,10 @@
 pragma Singleton
 import QtQuick
 
-// Design-Sprache „Kernwacht 4.0": tiefes Obsidian-Canvas (#090C12) mit
-// dezenten Ambient-Lichtern + schwebendem Liquid-Glass-Control-Layer.
+// Design-System „Kernwacht 5.0“: ruhiger, klassischer Apple Dark Mode
+// (macOS-Stil) mit sauberer Tiefenstaffelung, klaren Hairlines und präzisem
+// System-Blau. Hellmodus folgt exakt demselben Prinzip.
 // WICHTIG: Qt.rgba() erwartet Floats 0.0..1.0 (niemals 0..255!).
-// Alle Animationen zentral als federnde Springs. Bei „Reduzierte Bewegung"
-// werden alle Springs kritisch gedämpft (damping 1.0 → kein Overshoot).
 QtObject {
     id: root
 
@@ -13,7 +12,7 @@ QtObject {
     property string mode: "dark"
     property bool reduceTransparency: false
     property bool reduceMotion: false
-    // Textskalierung: 1.0 = Standard, 1.15 = Groß, 1.3 = Extra groß.
+    // Textskalierung: 1.0 = Standard, 1.12 = Groß, 1.25 = Extra groß.
     property real fontScale: 1.0
 
     readonly property bool dark: mode === "dark"
@@ -25,143 +24,144 @@ QtObject {
     }
 
     // ==================================================================
-    // Content-Oberflächen
+    // Oberflächen (klassischer macOS Dark Mode / Light Mode)
     // ==================================================================
-    readonly property color darkBg: "#090C12"
-    readonly property color lightBg: "#F1F3F7"
+    readonly property color darkBg: "#1C1C1E"
+    readonly property color lightBg: "#F5F5F7"
     readonly property color bg: dark ? darkBg : lightBg
 
-    // Karten/Listen: schlankes transluzentes Glas-Fill (performant, kein Live-Blur nötig)
-    readonly property color surfaceGrouped: dark
-        ? Qt.rgba(1.0, 1.0, 1.0, 0.048)
-        : Qt.rgba(1.0, 1.0, 1.0, 0.86)
-    readonly property color surfaceHover: dark
-        ? Qt.rgba(1.0, 1.0, 1.0, 0.095)
-        : Qt.rgba(0.0, 0.0, 0.0, 0.045)
-    readonly property color surfaceElevated: dark
-        ? rgba(24, 29, 41, 0.94)
-        : Qt.rgba(1.0, 1.0, 1.0, 0.97)
+    readonly property color sidebarBg: dark ? "#161618" : "#ECECEE"
+    readonly property color sidebarBorder: dark
+        ? Qt.rgba(1.0, 1.0, 1.0, 0.07)
+        : Qt.rgba(0.0, 0.0, 0.0, 0.09)
+
+    // Karten / Inset Grouped Sections
+    readonly property color surfaceGrouped: dark ? "#252527" : "#FFFFFF"
+    readonly property color surfaceHover: dark ? "#2E2E31" : "#F0F0F2"
+    readonly property color surfaceElevated: dark ? "#2C2C2E" : "#FFFFFF"
     readonly property color surfaceSubtle: dark
-        ? Qt.rgba(1.0, 1.0, 1.0, 0.032)
-        : Qt.rgba(0.0, 0.0, 0.0, 0.032)
+        ? Qt.rgba(1.0, 1.0, 1.0, 0.04)
+        : Qt.rgba(0.0, 0.0, 0.0, 0.03)
+    readonly property color surfaceControl: dark ? "#323235" : "#E8E8ED"
+    readonly property color surfaceTrack: dark ? "#3A3A3D" : "#D6D6DC"
 
     readonly property color hairline: dark
-        ? Qt.rgba(1.0, 1.0, 1.0, 0.085)
+        ? Qt.rgba(1.0, 1.0, 1.0, 0.08)
         : Qt.rgba(0.0, 0.0, 0.0, 0.08)
     readonly property color hairlineStrong: dark
-        ? Qt.rgba(1.0, 1.0, 1.0, 0.15)
-        : Qt.rgba(0.0, 0.0, 0.0, 0.13)
+        ? Qt.rgba(1.0, 1.0, 1.0, 0.14)
+        : Qt.rgba(0.0, 0.0, 0.0, 0.14)
     readonly property color hairlineEffective: reduceTransparency
-        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.14) : Qt.rgba(0.0, 0.0, 0.0, 0.16))
+        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.16) : Qt.rgba(0.0, 0.0, 0.0, 0.18))
         : hairline
 
     // ==================================================================
     // Typografie-Farben (WCAG-AA in Hell und Dunkel)
     // ==================================================================
-    readonly property color textPrimary: dark ? "#F4F6FA" : "#15181E"
-    readonly property color textSecondary: dark ? "#9EA6B8" : "#525866"
-    readonly property color textTertiary: dark ? "#737B8E" : "#7A818F"
+    readonly property color textPrimary: dark ? "#F5F5F7" : "#1D1D1F"
+    readonly property color textSecondary: dark ? "#A1A1A6" : "#5F5F66"
+    readonly property color textTertiary: dark ? "#7C7C82" : "#808086"
     readonly property color text: textPrimary
     readonly property color subtext: textSecondary
 
     // ==================================================================
-    // Akzente
+    // Apple-Systemfarben
     // ==================================================================
-    readonly property color accent: dark ? "#0A84FF" : "#0066D6"
-    readonly property color accentHover: dark ? "#3399FF" : "#0055B3"
-    readonly property color accentSoft: dark ? rgba(10, 132, 255, 0.18) : rgba(0, 102, 214, 0.11)
+    readonly property color accent: dark ? "#0A84FF" : "#007AFF"
+    readonly property color accentHover: dark ? "#3399FF" : "#0066D6"
+    readonly property color accentSoft: dark ? rgba(10, 132, 255, 0.18) : rgba(0, 122, 255, 0.11)
     readonly property color accentText: "#FFFFFF"
-    readonly property color ok: dark ? "#30D158" : "#137333"
-    readonly property color warn: dark ? "#FFD60A" : "#8A5A00"
-    readonly property color danger: dark ? "#FF453A" : "#C81E1E"
-    readonly property color teal: dark ? "#64D2FF" : "#006A8A"
-    readonly property color indigo: dark ? "#7D7AFF" : "#5E5CE6"
-    readonly property color ambientBlue: rgba(56, 120, 255, 0.20)
-    readonly property color ambientIndigo: rgba(99, 82, 255, 0.16)
-    readonly property color ambientCyan: rgba(45, 212, 255, 0.10)
+    readonly property color ok: dark ? "#30D158" : "#1F883D"
+    readonly property color warn: dark ? "#FF9F0A" : "#9A5B00"
+    readonly property color danger: dark ? "#FF453A" : "#D1242F"
+    readonly property color teal: dark ? "#64D2FF" : "#0071A4"
+    readonly property color indigo: dark ? "#5E5CE6" : "#5856D6"
+
+    // Ambient-Farben (dezent, für Kompatibilität)
+    readonly property color ambientBlue: rgba(10, 132, 255, 0.06)
+    readonly property color ambientIndigo: rgba(94, 92, 230, 0.04)
+    readonly property color ambientCyan: rgba(100, 210, 255, 0.04)
 
     // ==================================================================
-    // Liquid Glass (echte 0..1 Farben — kein weißes Überstrahlen!)
+    // Ruhige Frosted-/Sheet-Flächen (echte 0..1 Farben)
     // ==================================================================
     readonly property color glassFillTop: reduceTransparency
-        ? (dark ? "#161B26" : "#FFFFFF")
-        : (dark ? rgba(30, 36, 50, 0.72) : rgba(255, 255, 255, 0.84))
+        ? (dark ? "#252527" : "#FFFFFF")
+        : (dark ? "#252527" : "#FFFFFF")
     readonly property color glassFillBottom: reduceTransparency
-        ? (dark ? "#11151E" : "#F5F7FA")
-        : (dark ? rgba(16, 20, 30, 0.66) : rgba(248, 250, 253, 0.76))
+        ? (dark ? "#222224" : "#FAFAFC")
+        : (dark ? "#222224" : "#FAFAFC")
     readonly property color glassSheetTop: reduceTransparency
-        ? (dark ? "#1A202D" : "#FFFFFF")
-        : (dark ? rgba(28, 33, 46, 0.94) : rgba(255, 255, 255, 0.96))
+        ? (dark ? "#242426" : "#FFFFFF")
+        : (dark ? rgba(36, 36, 38, 0.98) : rgba(255, 255, 255, 0.98))
     readonly property color glassSheetBottom: reduceTransparency
-        ? (dark ? "#131720" : "#F7F8FB")
-        : (dark ? rgba(17, 21, 31, 0.92) : rgba(247, 249, 252, 0.93))
+        ? (dark ? "#202022" : "#F8F8FA")
+        : (dark ? rgba(32, 32, 34, 0.98) : rgba(250, 250, 252, 0.98))
     readonly property color glassRim: reduceTransparency
-        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.10) : Qt.rgba(0.0, 0.0, 0.0, 0.06))
-        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.22) : Qt.rgba(1.0, 1.0, 1.0, 0.92))
+        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.06) : Qt.rgba(0.0, 0.0, 0.0, 0.04))
+        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.08) : Qt.rgba(1.0, 1.0, 1.0, 0.85))
     readonly property color glassSpecular: glassRim
     readonly property color glassBorder: reduceTransparency
-        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.16) : Qt.rgba(0.0, 0.0, 0.0, 0.12))
-        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.12) : Qt.rgba(0.0, 0.0, 0.0, 0.09))
+        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.14) : Qt.rgba(0.0, 0.0, 0.0, 0.14))
+        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.09) : Qt.rgba(0.0, 0.0, 0.0, 0.09))
     readonly property color glassEdge: glassBorder
-    readonly property color glassGlow: rgba(10, 132, 255, 0.18)
-    readonly property color glassTinted: dark ? rgba(26, 31, 44, 0.80) : rgba(255, 255, 255, 0.88)
-    readonly property color glassSurface: dark ? rgba(20, 24, 34, 0.88) : rgba(255, 255, 255, 0.90)
-    readonly property color glassSidebar: glassSurface
+    readonly property color glassGlow: rgba(10, 132, 255, 0.14)
+    readonly property color glassTinted: dark ? "#252527" : "#FFFFFF"
+    readonly property color glassSurface: sidebarBg
+    readonly property color glassSidebar: sidebarBg
     readonly property color glass: surfaceGrouped
 
+    // Aktive Sidebar- & Segmented-Auswahl (dezent macOS)
     readonly property color navLens: reduceTransparency
-        ? (dark ? "#222B3D" : "#E1E6F0")
-        : (dark ? rgba(10, 132, 255, 0.22) : rgba(0, 102, 214, 0.13))
+        ? (dark ? "#2F2F33" : "#DCDCDE")
+        : (dark ? rgba(10, 132, 255, 0.20) : rgba(0, 122, 255, 0.13))
     readonly property color navLensBorder: reduceTransparency
-        ? Qt.transparent
-        : (dark ? rgba(64, 156, 255, 0.38) : rgba(0, 102, 214, 0.26))
+        ? "transparent"
+        : (dark ? rgba(10, 132, 255, 0.30) : rgba(0, 122, 255, 0.22))
     readonly property color segLens: reduceTransparency
-        ? (dark ? "#2B3242" : "#DCE0E8")
-        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.13) : Qt.rgba(1.0, 1.0, 1.0, 0.96))
+        ? (dark ? "#444448" : "#FFFFFF")
+        : (dark ? "#48484C" : "#FFFFFF")
     readonly property color segLensBorder: reduceTransparency
-        ? Qt.transparent
-        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.16) : Qt.rgba(0.0, 0.0, 0.0, 0.08))
+        ? "transparent"
+        : (dark ? Qt.rgba(1.0, 1.0, 1.0, 0.12) : Qt.rgba(0.0, 0.0, 0.0, 0.09))
 
     // ==================================================================
-    // Radien & Layout (schlank & harmonisch)
+    // Radien & Layout (präzise macOS-Proportionen)
     // ==================================================================
-    readonly property int radiusSidebar: 22
-    readonly property int radiusNavItem: 13
-    readonly property int radiusGroup: 18
-    readonly property int radiusSheet: 24
+    readonly property int radiusSidebar: 0
+    readonly property int radiusNavItem: 8
+    readonly property int radiusGroup: 12
+    readonly property int radiusSheet: 14
     readonly property int radiusPill: 999
-    readonly property int radius: 18
-    readonly property int radiusSmall: 12
-    readonly property int radiusLarge: 22
+    readonly property int radius: 12
+    readonly property int radiusSmall: 8
+    readonly property int radiusLarge: 14
     readonly property int spacing: 12
-    readonly property int sidebarWidth: 236
-    readonly property int shellMargin: 12
+    readonly property int sidebarWidth: 232
+    readonly property int shellMargin: 0
 
     // ==================================================================
-    // Motion (zentral, bouncy & butterweich).
-    // Reduced Motion: 120 ms, keine Overshoots, Springs kritisch gedämpft.
+    // Motion (ruhig, präzise, Apple-like).
+    // Reduced Motion: 100 ms, keine Overshoots, Springs kritisch gedämpft.
     // ==================================================================
-    readonly property int animMs: reduceMotion ? 120 : 280
-    readonly property int animFastMs: reduceMotion ? 100 : 160
-    readonly property int animSlowMs: reduceMotion ? 120 : 420
-    readonly property int easingSpring: reduceMotion ? Easing.OutCubic : Easing.OutBack
+    readonly property int animMs: reduceMotion ? 100 : 220
+    readonly property int animFastMs: reduceMotion ? 80 : 140
+    readonly property int animSlowMs: reduceMotion ? 100 : 320
+    readonly property int easingSpring: reduceMotion ? Easing.OutCubic : Easing.OutCubic
     readonly property int easingSmooth: Easing.OutCubic
     readonly property int easingBouncy: reduceMotion ? Easing.OutCubic : Easing.OutBack
     readonly property int easingFade: Easing.OutCubic
 
-    // Tactile Press-Feedback (Buttons, Karten, Zeilen)
-    readonly property real springPress: 6.2
-    readonly property real springPressDamping: reduceMotion ? 1.0 : 0.28
-    readonly property real springEpsilon: 0.003
-    // Gleitende Linsen (Sidebar, Segmented Controls, Filter-Chips)
-    readonly property real springLens: 4.8
-    readonly property real springLensDamping: reduceMotion ? 1.0 : 0.30
-    // Sanftes Einfliegen (Views, Sheets, Toasts, Accordion)
-    readonly property real springEnter: 4.2
-    readonly property real springEnterDamping: reduceMotion ? 1.0 : 0.34
-    // Spielerisches Pop-Feedback (Badges, Checkmarks, Icons)
-    readonly property real springPop: 5.8
-    readonly property real springPopDamping: reduceMotion ? 1.0 : 0.24
+    // Taktile, dezente Springs (kein Gummi-Effekt)
+    readonly property real springPress: 7.5
+    readonly property real springPressDamping: reduceMotion ? 1.0 : 0.62
+    readonly property real springEpsilon: 0.004
+    readonly property real springLens: 6.2
+    readonly property real springLensDamping: reduceMotion ? 1.0 : 0.68
+    readonly property real springEnter: 5.5
+    readonly property real springEnterDamping: reduceMotion ? 1.0 : 0.76
+    readonly property real springPop: 6.8
+    readonly property real springPopDamping: reduceMotion ? 1.0 : 0.56
 
     // ==================================================================
     // Typografie

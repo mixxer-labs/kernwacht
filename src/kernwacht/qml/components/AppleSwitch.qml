@@ -1,7 +1,7 @@
 import QtQuick
 import Kernwacht
 
-// Apple-Style Pill-Switch mit federnd gleitendem Knopf & sanftem Squish.
+// Authentischer macOS-Toggle-Switch (System Green Track, weißer Knopf).
 Item {
     id: root
     property bool checked: false
@@ -10,8 +10,8 @@ Item {
     property bool _fromMouse: false
     signal toggled(bool checked)
 
-    implicitWidth: 42
-    implicitHeight: 24
+    implicitWidth: 40
+    implicitHeight: 22
     activeFocusOnTab: enabled
     Accessible.role: Accessible.Switch
     Accessible.name: root.accessibleName
@@ -24,7 +24,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        anchors.margins: -4
+        anchors.margins: -3
         radius: height / 2
         color: "transparent"
         border.color: Theme.accent
@@ -37,20 +37,20 @@ Item {
         anchors.fill: parent
         radius: height / 2
         color: root.checked ? Theme.ok
-             : (ma.containsMouse ? Theme.surfaceHover
-                : (Theme.dark ? Theme.surfaceGrouped : Qt.rgba(0.0, 0.0, 0.0, 0.14)))
-        border.color: root.checked ? Qt.lighter(Theme.ok, 1.1)
-                    : (Theme.dark ? Theme.hairlineStrong : Qt.rgba(0.0, 0.0, 0.0, 0.18))
+             : (ma.containsMouse ? (Theme.dark ? "#4A4A4E" : "#C5C5CB")
+                : Theme.surfaceTrack)
+        border.color: root.checked ? Qt.darker(Theme.ok, 1.06)
+                    : (Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08))
         border.width: 1
 
-        Behavior on color { ColorAnimation { duration: 170; easing.type: Theme.easingSmooth } }
-        Behavior on border.color { ColorAnimation { duration: 170; easing.type: Theme.easingSmooth } }
+        Behavior on color { ColorAnimation { duration: 150; easing.type: Theme.easingSmooth } }
+        Behavior on border.color { ColorAnimation { duration: 150; easing.type: Theme.easingSmooth } }
 
         Rectangle {
             id: thumb
-            height: 18
-            width: ma.pressed ? 23 : 18
-            radius: 9
+            height: 16
+            width: ma.pressed ? 20 : 16
+            radius: 8
             y: 2
             x: root.checked ? (track.width - width - 3) : 3
             color: "#FFFFFF"
@@ -75,11 +75,12 @@ Item {
     MouseArea {
         id: ma
         width: Math.max(44, parent.width)
-        height: Math.max(38, parent.height)
+        height: Math.max(36, parent.height)
         anchors.centerIn: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         enabled: root.enabled
+        onPressed: { root._fromMouse = true; root.showFocusRing = false }
         onClicked: {
             root.showFocusRing = false
             root.toggled(!root.checked)

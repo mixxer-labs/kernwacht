@@ -2,8 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Kernwacht
 
-// Schlanke abgerundete Glas-Karte mit dezentem Hover-Glanz,
-// 1-px-Specular-Rim oben und optionalem bouncy Druck-Feedback.
+// Ruhige macOS-Gruppenkarte (Inset Grouped) mit feiner 1-px-Kontur.
 Rectangle {
     id: root
     implicitWidth: col.implicitWidth + col.anchors.margins * 2
@@ -14,23 +13,11 @@ Rectangle {
     property bool hovered: false
     property bool pressed: false
 
-    gradient: Gradient {
-        GradientStop {
-            position: 0.0
-            color: root.glass ? Theme.glassFillTop
-                 : (root.hovered ? Theme.surfaceHover : Theme.surfaceGrouped)
-        }
-        GradientStop {
-            position: 1.0
-            color: root.glass ? Theme.glassFillBottom
-                 : (root.hovered ? Theme.surfaceHover : Theme.surfaceGrouped)
-        }
-    }
-    border.color: root.glass
-        ? (root.hovered ? Theme.hairlineStrong : Theme.glassBorder)
-        : (root.hovered ? Theme.hairlineStrong : Theme.hairlineEffective)
+    color: root.hovered ? Theme.surfaceHover
+         : (root.glass ? Theme.surfaceElevated : Theme.surfaceGrouped)
+    border.color: root.hovered ? Theme.hairlineStrong : Theme.hairlineEffective
     border.width: 1
-    scale: root.interactive && root.pressed ? 0.985 : 1.0
+    scale: root.interactive && root.pressed ? 0.99 : 1.0
 
     Behavior on border.color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
     Behavior on scale {
@@ -41,28 +28,17 @@ Rectangle {
         }
     }
 
-    // Oberer Glanzverlauf (subtil, verstärkt bei Glass-Karten)
+    // Feines, kaum sichtbares Top-Highlight im macOS-Stil
     Rectangle {
-        anchors.fill: parent
-        radius: parent.radius
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.glassRim }
-            GradientStop { position: 0.28; color: "transparent" }
-        }
-        opacity: root.glass ? (Theme.dark ? 0.16 : 0.45) : (Theme.dark ? 0.05 : 0.22)
-    }
-
-    // Feine Lichtkante oben (Specular Rim)
-    Rectangle {
+        visible: Theme.dark && root.radius > 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: Math.min(parent.radius, 22)
-        anchors.rightMargin: Math.min(parent.radius, 22)
+        anchors.leftMargin: Math.min(parent.radius, 12)
+        anchors.rightMargin: Math.min(parent.radius, 12)
         anchors.topMargin: 1
         height: 1
-        color: Theme.glassSpecular
-        opacity: root.glass ? (Theme.dark ? 0.55 : 0.85) : (Theme.dark ? 0.22 : 0.5)
+        color: Qt.rgba(1.0, 1.0, 1.0, root.glass ? 0.07 : 0.04)
     }
 
     default property alias content: col.data
@@ -73,6 +49,6 @@ Rectangle {
         id: col
         anchors.fill: parent
         anchors.margins: 16
-        spacing: 8
+        spacing: 10
     }
 }

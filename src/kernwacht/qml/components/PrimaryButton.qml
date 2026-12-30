@@ -3,19 +3,20 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Kernwacht
 
-// Haupt-Aktionsbutton (Pill, Akzentfarbe) mit federndem Hover & Press-Feedback.
+// Haupt-Aktionsbutton im macOS-Stil (Apple System Blue, klare Lesbarkeit).
 Item {
     id: root
     property string text: ""
     property bool busy: false
+    property bool destructive: false
     property bool showFocusRing: false
     property bool _fromMouse: false
+    readonly property color _baseColor: root.destructive ? Theme.danger : Theme.accent
     signal clicked()
 
-    implicitWidth: Math.max(40, label.implicitWidth + 36 + (root.busy ? 22 : 0))
-    implicitHeight: 38
-    scale: !root.enabled || root.busy ? 1.0
-         : (ma.pressed ? 0.94 : (ma.containsMouse ? 1.025 : 1.0))
+    implicitWidth: Math.max(40, label.implicitWidth + 32 + (root.busy ? 22 : 0))
+    implicitHeight: 34
+    scale: !root.enabled || root.busy ? 1.0 : (ma.pressed ? 0.97 : 1.0)
     Behavior on scale {
         SpringAnimation {
             spring: Theme.springPress
@@ -23,7 +24,7 @@ Item {
             epsilon: Theme.springEpsilon
         }
     }
-    Behavior on implicitWidth { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
+    Behavior on implicitWidth { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
     activeFocusOnTab: root.enabled && !root.busy
     Accessible.role: Accessible.Button
     Accessible.name: root.busy ? "Bitte warten" : root.text
@@ -36,9 +37,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -3
-        radius: height / 2
+        radius: Theme.radiusSmall + 3
         color: "transparent"
-        border.color: Theme.accent
+        border.color: root._baseColor
         border.width: 2
         visible: root.activeFocus && root.showFocusRing
     }
@@ -46,23 +47,14 @@ Item {
     Rectangle {
         id: bgRect
         anchors.fill: parent
-        radius: height / 2
-        gradient: Gradient {
-            GradientStop {
-                position: 0.0
-                color: !root.enabled ? Qt.alpha(Theme.accent, 0.42)
-                     : ma.pressed ? Qt.darker(Theme.accent, 1.12)
-                     : ma.containsMouse ? Qt.lighter(Theme.accentHover, 1.06) : Qt.lighter(Theme.accent, 1.06)
-            }
-            GradientStop {
-                position: 1.0
-                color: !root.enabled ? Qt.alpha(Theme.accent, 0.36)
-                     : ma.pressed ? Qt.darker(Theme.accent, 1.18)
-                     : ma.containsMouse ? Theme.accentHover : Theme.accent
-            }
-        }
-        border.color: Qt.rgba(1, 1, 1, root.enabled ? 0.22 : 0.06)
+        radius: Theme.radiusSmall
+        color: !root.enabled ? Qt.alpha(root._baseColor, 0.40)
+             : ma.pressed ? Qt.darker(root._baseColor, 1.14)
+             : ma.containsMouse ? Qt.lighter(root._baseColor, 1.08)
+             : root._baseColor
+        border.color: Qt.rgba(1, 1, 1, root.enabled ? 0.14 : 0.04)
         border.width: 1
+        Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
     }
 
     RowLayout {
@@ -89,6 +81,7 @@ Item {
         hoverEnabled: true
         enabled: root.enabled && !root.busy
         cursorShape: Qt.PointingHandCursor
+        onPressed: { root._fromMouse = true; root.showFocusRing = false }
         onClicked: {
             root.showFocusRing = false
             root.clicked()

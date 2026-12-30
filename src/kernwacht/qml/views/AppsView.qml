@@ -313,6 +313,12 @@ ColumnLayout {
             }
             Item { Layout.fillWidth: true }
             PillButton {
+                visible: root.updateAppCount > 0
+                text: "Updates"
+                selected: root.sortMode === "updates"
+                onClicked: root.sortMode = "updates"
+            }
+            PillButton {
                 text: "Name"
                 selected: root.sortMode === "name"
                 onClicked: root.sortMode = "name"
@@ -563,10 +569,12 @@ ColumnLayout {
                             spacing: 4
                             Layout.alignment: Qt.AlignVCenter
                             PillButton {
+                                Layout.alignment: Qt.AlignRight
                                 text: "Öffnen"
                                 onClicked: root.launch(modelData)
                             }
                             PillButton {
+                                Layout.alignment: Qt.AlignRight
                                 visible: appCard.upd
                                 text: "Aktualisieren"
                                 enabled: !(backend && backend.operationBusy)
@@ -616,6 +624,16 @@ ColumnLayout {
                     font.family: Theme.fontFamily
                     font.pixelSize: Math.round(13 * Theme.fontScale)
                     color: Theme.textSecondary
+                }
+                PillButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: !(backend && backend.apps.scanning) && (root.search.length > 0 || root.filter !== "Alle")
+                    text: "Filter zurücksetzen"
+                    onClicked: {
+                        searchField.text = ""
+                        root.search = ""
+                        root.filter = "Alle"
+                    }
                 }
             }
         }
@@ -834,11 +852,25 @@ ColumnLayout {
                         }
                     }
 
-                    PrimaryButton {
+                    RowLayout {
                         visible: !modelData.installed
-                        text: "Details"
-                        enabled: !(backend && backend.installer.busy)
-                        onClicked: root.storeDetailApp = modelData
+                        spacing: 6
+                        PillButton {
+                            text: "Details"
+                            enabled: !(backend && backend.installer.busy)
+                            onClicked: root.storeDetailApp = modelData
+                        }
+                        PrimaryButton {
+                            text: "Installieren"
+                            enabled: !(backend && backend.installer.busy)
+                            busy: !!(backend && backend.installer.busy) && root.installingAppId === modelData.app_id
+                            onClicked: {
+                                root.installingAppId = modelData.app_id
+                                backend.installer.start_install_app(
+                                    modelData.source, modelData.app_id,
+                                    modelData.remote || "flathub")
+                            }
+                        }
                     }
                 }
 
@@ -958,6 +990,15 @@ ColumnLayout {
                 color: Theme.textSecondary
             }
             Text {
+                visible: !!(root.detailApp && (root.detailApp.app_id || root.detailApp.pkg || root.detailApp.desktop))
+                text: "Kennung: " + (root.detailApp ? (root.detailApp.app_id || root.detailApp.pkg || root.detailApp.desktop) : "")
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(11.5 * Theme.fontScale)
+                color: Theme.textTertiary
+                elide: Text.ElideMiddle
+                Layout.fillWidth: true
+            }
+            Text {
                 visible: !!(root.detailApp && root.detailApp.safety_reason)
                 text: root.detailApp && root.detailApp.safety === "critical"
                     ? "Geschützt: " + root.detailApp.safety_reason
@@ -971,6 +1012,20 @@ ColumnLayout {
         }
         footer: RowLayout {
             spacing: 8
+            PillButton {
+                visible: !!(root.detailApp && (root.detailApp.app_id || root.detailApp.pkg))
+                text: "Kennung kopieren"
+                onClicked: {
+                    var idStr = root.detailApp.app_id || root.detailApp.pkg || ""
+                    if (backend && backend.copyText(idStr))
+                        root.toastRequested("Kennung kopiert", false)
+                }
+            }
+            PillButton {
+                visible: !!(root.detailApp && root.detailApp.desktop && root.detailApp.desktop.length > 0)
+                text: "Ordner öffnen"
+                onClicked: if (backend) backend.openParentPath(root.detailApp.desktop)
+            }
             Item { Layout.fillWidth: true }
             PillButton { text: "Schließen"; onClicked: detailDialog.reject() }
             PrimaryButton {

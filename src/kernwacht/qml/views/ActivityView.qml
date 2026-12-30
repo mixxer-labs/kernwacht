@@ -4,8 +4,9 @@ import QtQuick.Layouts
 import "../components"
 import Kernwacht
 
-// Task-Manager: 3 Glass-Kennzahlen, „Geöffnete Apps“ (gebündelt, Standard)
-// und „Hintergrund“. Polling läuft nur, solange diese Ansicht sichtbar ist.
+// Task-Manager im ruhigen macOS-Aktivitätsanzeige-Stil:
+// CPU, RAM, Speicher, Telemetrie-Leiste (Netz, Disk I/O, GPU, Laufzeit),
+// Speicher-Assistent (reclaimableList), gebündelte Apps & Hintergrunddienste.
 ColumnLayout {
     id: root
     spacing: 12
@@ -34,14 +35,22 @@ ColumnLayout {
     property var expanded: ({})
     property var killTarget: null        // {name, pids:[...]}
     property bool killForce: false
+    property string appSearch: ""
+    property string appSort: "cpu"       // cpu | mem | name
     property string bgSearch: ""
     property string bgSort: "cpu"        // cpu | mem
+    property bool reclaimExpanded: false
+    property var reclaimSel: ({})
 
     readonly property var appGroups: root.toArr(root.snap.app_groups)
     readonly property var procs: root.toArr(root.snap.procs)
     readonly property bool hasData: root.snap && root.snap.ts !== undefined
     readonly property var cpu: snap.cpu || ({})
     readonly property var mem: snap.mem || ({})
+    readonly property var net: snap.net || ({})
+    readonly property var diskIo: snap.disk_io || ({})
+    readonly property var gpus: root.toArr(snap.gpu)
+    readonly property var sysInfo: snap.system || ({})
     readonly property var disks: root.toArr(snap.disks)
     readonly property var rootDisk: {
         for (var i = 0; i < root.disks.length; i++)
@@ -49,19 +58,31 @@ ColumnLayout {
         return root.disks.length > 0 ? root.disks[0] : ({})
     }
     readonly property var insights: backend ? root.toArr(backend.insightsList) : []
-    readonly property var firstInsight: root.insights.length > 0 ? root.insights[0] : null
+    readonly property var reclaimables: backend ? root.toArr(backend.reclaimableList) : []
 
     readonly property var userGroups: {
         var out = []
         for (var i = 0; i < root.appGroups.length; i++)
             if (root.appGroups[i].kind === "app") out.push(root.appGroups[i])
+        var q = root.appSearch.trim().toLowerCase()
+        if (q.length > 0)
+            out = out.filter(function (g) {
+                return (g.name || "").toLowerCase().indexOf(q) >= 0
+                    || root.procsOf(g.id).some(function (p) { return (p.name || "").toLowerCase().indexOf(q) >= 0 })
+            })
+        out.sort(function (a, b) {
+            if (root.appSort === "mem") return (b.rss || 0) - (a.rss || 0)
+            if (root.appSort === "name")
+                return String(a.name || "").toLowerCase() < String(b.name || "").toLowerCase() ? -1 : 1
+            return (b.cpu || 0) - (a.cpu || 0)
+        })
         return out
     }
     readonly property var backgroundGroups: {
         var out = []
         for (var i = 0; i < root.appGroups.length; i++)
             if (root.appGroups[i].kind === "system") out.push(root.appGroups[i])
-        var q = root.bgSearch.toLowerCase()
+        var q = root.bgSearch.trim().toLowerCase()
         if (q.length > 0)
             out = out.filter(function (g) {
                 return (g.name || "").toLowerCase().indexOf(q) >= 0
@@ -71,6 +92,13 @@ ColumnLayout {
             return root.bgSort === "mem" ? (b.rss - a.rss) : (b.cpu - a.cpu)
         })
         return out
+    }
+
+    readonly property int selectedReclaimCount: {
+        var n = 0
+        for (var i = 0; i < root.reclaimables.length; i++)
+            if (root.reclaimSel[root.reclaimables[i].pid]) n++
+        return n
     }
 
     Connections {
@@ -106,6 +134,24 @@ ColumnLayout {
         if (bytes >= 1024 * 1024 * 1024) return (bytes / 1024 / 1024 / 1024).toFixed(1).replace(".", ",") + " GB"
         if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(0) + " MB"
         return (bytes / 1024).toFixed(0) + " KB"
+    }
+
+    function fmtRate(bps) {
+        var v = Number(bps || 0)
+        if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1).replace(".", ",") + " MB/s"
+        if (v >= 1024) return (v / 1024).toFixed(0) + " KB/s"
+        return Math.round(v) + " B/s"
+    }
+
+    function fmtUptime(sec) {
+        var s = Math.max(0, Math.floor(Number(sec || 0)))
+        if (s === 0) return "–"
+        var d = Math.floor(s / 86400)
+        var h = Math.floor((s % 86400) / 3600)
+        var m = Math.floor((s % 3600) / 60)
+        if (d > 0) return d + " T " + h + " Std."
+        if (h > 0) return h + " Std. " + m + " Min."
+        return m + " Min."
     }
 
     function fmtCpu(v) { return (v || 0).toFixed(1).replace(".", ",") + " %" }
@@ -145,7 +191,35 @@ ColumnLayout {
         killDialog.open()
     }
 
-    // ------------------------------------------------------------ Kopf (einheitlich)
+    function setPriority(p, niceVal, label) {
+        if (!backend) return
+        var ok = backend.renice(p.pid, niceVal)
+        root.toastRequested(
+            ok ? "Priorität von „" + p.name + "“ auf " + label + " gesetzt"
+               : "Priorität von „" + p.name + "“ konnte nicht geändert werden",
+            !ok)
+    }
+
+    function reclaimSelected() {
+        if (!backend) return
+        var pids = []
+        for (var i = 0; i < root.reclaimables.length; i++) {
+            var pid = root.reclaimables[i].pid
+            if (root.reclaimSel[pid]) pids.push(pid)
+        }
+        if (pids.length === 0) return
+        var res = backend.reclaimProcesses(pids)
+        root.reclaimSel = ({})
+        var closed = res && res.closed ? res.closed : 0
+        var freed = res && res.freed_bytes ? root.fmtGb(res.freed_bytes) : ""
+        root.toastRequested(
+            closed > 0
+                ? (closed === 1 ? "1 Prozess beendet" : closed + " Prozesse beendet") + (freed ? " (" + freed + " freigegeben)" : "")
+                : "Kein Prozess konnte beendet werden",
+            closed === 0)
+    }
+
+    // ------------------------------------------------------------ Kopf
     RowLayout {
         Layout.fillWidth: true
         Layout.topMargin: 16
@@ -183,49 +257,10 @@ ColumnLayout {
         }
         Text {
             visible: root.paused
-            text: "Stand vor " + root.standAgeSec + " s (pausiert)"
+            text: "Stand vor " + root.standAgeSec + " s"
             font.family: Theme.fontFamily
-            font.pixelSize: Math.round(12 * Theme.fontScale)
+            font.pixelSize: Math.round(11.5 * Theme.fontScale)
             color: Theme.warn
-        }
-    }
-
-    // ------------------------------------------------------------ Hinweis-Banner
-    Card {
-        visible: root.firstInsight !== null && root.tab === "apps"
-        Layout.fillWidth: true
-        contentMargins: 14
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 10
-            Rectangle {
-                width: 10; height: 10; radius: 5
-                color: Theme.warn
-                Layout.alignment: Qt.AlignVCenter
-            }
-            Text {
-                Layout.fillWidth: true
-                text: root.firstInsight ? root.firstInsight.text : ""
-                font.family: Theme.fontFamily
-                font.pixelSize: Math.round(13 * Theme.fontScale)
-                color: Theme.textPrimary
-                wrapMode: Text.WordWrap
-            }
-            PillButton {
-                visible: !!(root.firstInsight && root.firstInsight.actions && root.firstInsight.actions.length > 0)
-                text: root.firstInsight && root.firstInsight.actions && root.firstInsight.actions.length > 0
-                    ? root.firstInsight.actions[0].label : ""
-                onClicked: {
-                    var acts = root.firstInsight.actions
-                    if (acts && acts.length > 0 && acts[0].id === "terminate") {
-                        var pids = root.toArr(acts[0].payload)
-                        var done = 0
-                        for (var i = 0; i < pids.length; i++)
-                            if (backend.killProc(pids[i], false)) done++
-                        root.toastRequested(done > 0 ? "App beendet" : "App konnte nicht beendet werden", done === 0)
-                    }
-                }
-            }
         }
     }
 
@@ -240,13 +275,72 @@ ColumnLayout {
             width: parent.width
             spacing: 12
 
-            // ------------------------------------------------------------ 3 Kennzahlen
+            // ------------------------------------------------------------ Hinweise (alle Insights)
+            Repeater {
+                model: root.tab === "apps" ? root.insights : []
+                delegate: Card {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    contentMargins: 13
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Rectangle {
+                            width: 8; height: 8; radius: 4
+                            color: modelData.severity === "info" ? Theme.accent : Theme.warn
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                visible: !!(modelData.title && modelData.title.length > 0)
+                                text: modelData.title || ""
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                                font.weight: Font.DemiBold
+                                color: Theme.textPrimary
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.text || ""
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
+                                color: Theme.textSecondary
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        PillButton {
+                            visible: modelData.id && String(modelData.id).indexOf("disk-") === 0
+                            text: "Aufräumen"
+                            onClicked: if (backend) backend.requestView(3)
+                        }
+                        PillButton {
+                            visible: !!(modelData.actions && modelData.actions.length > 0)
+                            text: modelData.actions && modelData.actions.length > 0 ? modelData.actions[0].label : ""
+                            onClicked: {
+                                var acts = modelData.actions
+                                if (acts && acts.length > 0 && acts[0].id === "terminate") {
+                                    var pids = root.toArr(acts[0].payload)
+                                    var done = 0
+                                    for (var i = 0; i < pids.length; i++)
+                                        if (backend.killProc(pids[i], false)) done++
+                                    root.toastRequested(done > 0 ? "App beendet" : "App konnte nicht beendet werden", done === 0)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ 3 Haupt-Kennzahlen
             GridLayout {
                 Layout.fillWidth: true
                 columns: root.width >= 760 ? 3 : 1
                 columnSpacing: 12
                 rowSpacing: 12
 
+                // CPU
                 Card {
                     glass: true
                     Layout.fillWidth: true
@@ -257,24 +351,14 @@ ColumnLayout {
                         spacing: 6
                         RowLayout {
                             Layout.fillWidth: true
-                            ColumnLayout {
-                                spacing: 0
-                                Text {
-                                    text: "PROZESSOR"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(10 * Theme.fontScale)
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textSecondary
-                                }
-                                Text {
-                                    text: "Prozessor (CPU)"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(15 * Theme.fontScale)
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textPrimary
-                                }
+                            Text {
+                                text: "Prozessor (CPU)"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
+                                font.weight: Font.DemiBold
+                                color: Theme.textPrimary
+                                Layout.fillWidth: true
                             }
-                            Item { Layout.fillWidth: true }
                             Text {
                                 text: (root.cpu.percent || 0).toFixed(0).replace(".", ",") + " %"
                                 font.family: Theme.fontFamily
@@ -285,16 +369,18 @@ ColumnLayout {
                         }
                         Sparkline {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 44
+                            Layout.preferredHeight: 42
                             values: root.toArr(root.cpu.history)
+                            lineColor: (root.cpu.percent || 0) > 85 ? Theme.warn : Theme.accent
                         }
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
                                 text: root.cpuWord(root.cpu.percent || 0)
                                     + (root.cpu.cores ? " · " + root.cpu.cores + " Kerne" : "")
+                                    + (root.cpu.freq_mhz ? " · " + (root.cpu.freq_mhz / 1000).toFixed(1).replace(".", ",") + " GHz" : "")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(12 * Theme.fontScale)
+                                font.pixelSize: Math.round(11.5 * Theme.fontScale)
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -304,13 +390,14 @@ ColumnLayout {
                                 text: root.cpu.temp !== null && root.cpu.temp !== undefined
                                     ? root.cpu.temp.toFixed(0) + " °C" : ""
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(12 * Theme.fontScale)
+                                font.pixelSize: Math.round(11.5 * Theme.fontScale)
                                 color: root.cpu.temp > 85 ? Theme.warn : Theme.textSecondary
                             }
                         }
                     }
                 }
 
+                // RAM
                 Card {
                     glass: true
                     Layout.fillWidth: true
@@ -321,24 +408,14 @@ ColumnLayout {
                         spacing: 6
                         RowLayout {
                             Layout.fillWidth: true
-                            ColumnLayout {
-                                spacing: 0
-                                Text {
-                                    text: "ARBEITSSPEICHER"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(10 * Theme.fontScale)
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textSecondary
-                                }
-                                Text {
-                                    text: "Arbeitsspeicher (RAM)"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(15 * Theme.fontScale)
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textPrimary
-                                }
+                            Text {
+                                text: "Arbeitsspeicher"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
+                                font.weight: Font.DemiBold
+                                color: Theme.textPrimary
+                                Layout.fillWidth: true
                             }
-                            Item { Layout.fillWidth: true }
                             Text {
                                 text: (root.mem.percent || 0).toFixed(0) + " %"
                                 font.family: Theme.fontFamily
@@ -349,16 +426,16 @@ ColumnLayout {
                         }
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: 10
-                            radius: 5
-                            color: Theme.surfaceGrouped
+                            implicitHeight: 8
+                            radius: 4
+                            color: Theme.surfaceControl
                             clip: true
                             Rectangle {
                                 height: parent.height
                                 width: parent.width * (root.mem.total_kb ? Math.min(1, (root.mem.used_kb || 0) / root.mem.total_kb) : 0)
-                                radius: 5
+                                radius: 4
                                 color: (root.mem.percent || 0) > 85 ? Theme.warn : Theme.accent
-                                Behavior on width { NumberAnimation { duration: 300; easing.type: Theme.easingSpring } }
+                                Behavior on width { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
                             }
                         }
                         Text {
@@ -366,7 +443,7 @@ ColumnLayout {
                             text: root.fmtGb((root.mem.used_kb || 0) * 1024) + " von "
                                 + root.fmtGb((root.mem.total_kb || 0) * 1024) + " genutzt"
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            font.pixelSize: Math.round(11.5 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
@@ -374,15 +451,18 @@ ColumnLayout {
                             Layout.fillWidth: true
                             text: root.mem.swap_total_kb > 0
                                 ? "Frei: " + root.fmtGb((root.mem.available_kb || 0) * 1024)
+                                    + " · Swap" + (root.mem.zram ? " (zRAM)" : "") + ": "
+                                    + root.fmtGb((root.mem.swap_used_kb || 0) * 1024)
                                 : "Frei: " + root.fmtGb((root.mem.available_kb || 0) * 1024)
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(11 * Theme.fontScale)
-                            color: Theme.textSecondary
+                            color: Theme.textTertiary
                             elide: Text.ElideRight
                         }
                     }
                 }
 
+                // Speicher
                 Card {
                     glass: true
                     Layout.fillWidth: true
@@ -393,24 +473,14 @@ ColumnLayout {
                         spacing: 6
                         RowLayout {
                             Layout.fillWidth: true
-                            ColumnLayout {
-                                spacing: 0
-                                Text {
-                                    text: "SPEICHERPLATZ"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(10 * Theme.fontScale)
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textSecondary
-                                }
-                                Text {
-                                    text: "Speicher"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(15 * Theme.fontScale)
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textPrimary
-                                }
+                            Text {
+                                text: "Speicher"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(14 * Theme.fontScale)
+                                font.weight: Font.DemiBold
+                                color: Theme.textPrimary
+                                Layout.fillWidth: true
                             }
-                            Item { Layout.fillWidth: true }
                             Text {
                                 text: root.rootDisk.percent !== undefined ? root.rootDisk.percent.toFixed(0) + " %" : "–"
                                 font.family: Theme.fontFamily
@@ -421,16 +491,16 @@ ColumnLayout {
                         }
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: 10
-                            radius: 5
-                            color: Theme.surfaceGrouped
+                            implicitHeight: 8
+                            radius: 4
+                            color: Theme.surfaceControl
                             clip: true
                             Rectangle {
                                 height: parent.height
                                 width: parent.width * Math.min(1, (root.rootDisk.percent || 0) / 100)
-                                radius: 5
+                                radius: 4
                                 color: (root.rootDisk.percent || 0) > 90 ? Theme.warn : Theme.teal
-                                Behavior on width { NumberAnimation { duration: 300; easing.type: Theme.easingSpring } }
+                                Behavior on width { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
                             }
                         }
                         Text {
@@ -439,57 +509,279 @@ ColumnLayout {
                                 ? root.fmtGb(root.rootDisk.used || 0) + " von " + root.fmtGb(root.rootDisk.total) + " belegt"
                                 : "Speicherplatz wird ermittelt …"
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            font.pixelSize: Math.round(11.5 * Theme.fontScale)
                             color: Theme.textSecondary
                             elide: Text.ElideRight
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: root.rootDisk.free ? "Noch frei: " + root.fmtGb(root.rootDisk.free) : ""
+                            text: (root.rootDisk.free ? "Frei: " + root.fmtGb(root.rootDisk.free) : "")
+                                + (root.snap.nvme_temp !== null && root.snap.nvme_temp !== undefined
+                                    ? " · SSD " + root.snap.nvme_temp.toFixed(0) + " °C" : "")
                             font.family: Theme.fontFamily
                             font.pixelSize: Math.round(11 * Theme.fontScale)
-                            color: Theme.textSecondary
+                            color: Theme.textTertiary
                             elide: Text.ElideRight
                         }
                     }
                 }
             }
 
-            // ------------------------------------------------------------ Geöffnete Apps
+            // ------------------------------------------------------------ Kompakte Telemetrie-Leiste
             Card {
-                visible: root.tab === "apps"
+                visible: root.hasData
                 Layout.fillWidth: true
-                contentSpacing: 4
+                contentMargins: 13
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 20
+
+                    ColumnLayout {
+                        spacing: 1
+                        Text {
+                            text: "Netzwerk"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                            color: Theme.textTertiary
+                        }
+                        Text {
+                            text: "↓ " + root.fmtRate(root.net.rx_bps) + "   ↑ " + root.fmtRate(root.net.tx_bps)
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    ColumnLayout {
+                        spacing: 1
+                        Text {
+                            text: "Laufwerk-Aktivität"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                            color: Theme.textTertiary
+                        }
+                        Text {
+                            text: "Lesen " + root.fmtRate(root.diskIo.read_bps) + " · Schreiben " + root.fmtRate(root.diskIo.write_bps)
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    ColumnLayout {
+                        visible: root.gpus.length > 0
+                        spacing: 1
+                        Text {
+                            text: root.gpus.length > 0 ? (root.gpus[0].name || "Grafikkarte") : "Grafikkarte"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                            color: Theme.textTertiary
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 220
+                        }
+                        Text {
+                            text: {
+                                if (root.gpus.length === 0) return ""
+                                var g = root.gpus[0]
+                                var parts = []
+                                if (g.busy !== null && g.busy !== undefined) parts.push(g.busy + " %")
+                                if (g.temp !== null && g.temp !== undefined) parts.push(g.temp.toFixed(0) + " °C")
+                                if (g.power_mw !== null && g.power_mw !== undefined)
+                                    parts.push((g.power_mw / 1000).toFixed(0) + " W")
+                                if (g.vram_used && g.vram_total)
+                                    parts.push(root.fmtGb(g.vram_used) + "/" + root.fmtGb(g.vram_total))
+                                return parts.length ? parts.join(" · ") : "Aktiv"
+                            }
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    ColumnLayout {
+                        spacing: 1
+                        Text {
+                            text: "Laufzeit & Kernel"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                            color: Theme.textTertiary
+                        }
+                        Text {
+                            text: root.fmtUptime(root.sysInfo.uptime_sec)
+                                + (root.sysInfo.kernel ? " · " + root.sysInfo.kernel : "")
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ Speicher-Assistent
+            Card {
+                visible: root.tab === "apps" && root.reclaimables.length > 0
+                Layout.fillWidth: true
+                contentMargins: 14
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text {
-                        text: "Geöffnete Apps"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Math.round(15 * Theme.fontScale)
-                        font.weight: Font.DemiBold
-                        color: Theme.textPrimary
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text {
+                            text: "Inaktive Speicherfresser gefunden"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(13.5 * Theme.fontScale)
+                            font.weight: Font.DemiBold
+                            color: Theme.textPrimary
+                        }
+                        Text {
+                            text: root.reclaimables.length === 1
+                                ? "1 Hintergrundprozess belegt auffällig viel Speicher oder CPU."
+                                : root.reclaimables.length + " Prozesse belegen auffällig viel Speicher oder CPU."
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(11.5 * Theme.fontScale)
+                            color: Theme.textSecondary
+                        }
+                    }
+                    PillButton {
+                        text: root.reclaimExpanded ? "Ausblenden" : "Prüfen"
+                        count: root.reclaimables.length
+                        onClicked: root.reclaimExpanded = !root.reclaimExpanded
+                    }
+                }
+
+                ColumnLayout {
+                    visible: root.reclaimExpanded
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: root.reclaimExpanded ? root.reclaimables : []
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            AppleCheckBox {
+                                accessibleName: modelData.name + " zum Beenden auswählen"
+                                checked: !!root.reclaimSel[modelData.pid]
+                                onToggled: (on) => {
+                                    var o = Object.assign({}, root.reclaimSel)
+                                    o[modelData.pid] = on
+                                    root.reclaimSel = o
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text {
+                                    text: modelData.name + " (PID " + modelData.pid + ")"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                                    font.weight: Font.Medium
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: modelData.reason || ""
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(11 * Theme.fontScale)
+                                    color: Theme.textSecondary
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                            Text {
+                                text: root.fmtGb(modelData.rss)
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12 * Theme.fontScale)
+                                color: Theme.textSecondary
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Item { Layout.fillWidth: true }
+                        PillButton {
+                            visible: root.selectedReclaimCount > 0
+                            text: "Auswahl leeren"
+                            onClicked: root.reclaimSel = ({})
+                        }
+                        PrimaryButton {
+                            text: root.selectedReclaimCount === 1
+                                ? "1 Prozess beenden"
+                                : root.selectedReclaimCount + " Prozesse beenden"
+                            enabled: root.selectedReclaimCount > 0
+                            onClicked: root.reclaimSelected()
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ Geöffnete Apps
+            ColumnLayout {
+                visible: root.tab === "apps"
+                Layout.fillWidth: true
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    AppleSearchField {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 300
+                        label: "Geöffnete Apps filtern"
+                        placeholderText: "Apps oder Prozesse suchen …"
+                        onTextEdited: (t) => root.appSearch = t
                     }
                     Item { Layout.fillWidth: true }
+                    PillButton { text: "CPU"; selected: root.appSort === "cpu"; onClicked: root.appSort = "cpu" }
+                    PillButton { text: "Speicher"; selected: root.appSort === "mem"; onClicked: root.appSort = "mem" }
+                    PillButton { text: "Name"; selected: root.appSort === "name"; onClicked: root.appSort = "name" }
+                }
+
+                Card {
+                    Layout.fillWidth: true
+                    contentSpacing: 4
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "Geöffnete Apps"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(15 * Theme.fontScale)
+                            font.weight: Font.DemiBold
+                            color: Theme.textPrimary
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: root.userGroups.length === 1 ? "1 App" : root.userGroups.length + " Apps"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * Theme.fontScale)
+                            color: Theme.textSecondary
+                        }
+                    }
+
                     Text {
-                        text: root.userGroups.length === 1 ? "1 App" : root.userGroups.length + " Apps"
+                        visible: root.userGroups.length === 0
+                        text: root.hasData
+                            ? (root.appSearch.length > 0 ? "Keine passende App gefunden." : "Derzeit laufen keine eigenen Programme.")
+                            : "Liste wird gerade erstellt …"
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(12 * Theme.fontScale)
                         color: Theme.textSecondary
                     }
-                }
 
-                Text {
-                    visible: root.userGroups.length === 0
-                    text: root.hasData ? "Derzeit laufen keine eigenen Programme." : "Liste wird gerade erstellt …"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.round(12 * Theme.fontScale)
-                    color: Theme.textSecondary
-                }
-
-                Repeater {
-                    model: root.tab === "apps" ? root.userGroups : []
-                    delegate: groupRowComponent
+                    Repeater {
+                        model: root.tab === "apps" ? root.userGroups : []
+                        delegate: groupRowComponent
+                    }
                 }
             }
 
@@ -505,20 +797,13 @@ ColumnLayout {
                     AppleSearchField {
                         Layout.fillWidth: true
                         Layout.maximumWidth: 320
+                        label: "Hintergrund-Dienste durchsuchen"
                         placeholderText: "Hintergrund-Dienste durchsuchen …"
                         onTextEdited: (t) => root.bgSearch = t
                     }
                     Item { Layout.fillWidth: true }
-                    PillButton {
-                        text: "Nach Prozessor"
-                        selected: root.bgSort === "cpu"
-                        onClicked: root.bgSort = "cpu"
-                    }
-                    PillButton {
-                        text: "Nach Speicher"
-                        selected: root.bgSort === "mem"
-                        onClicked: root.bgSort = "mem"
-                    }
+                    PillButton { text: "Nach CPU"; selected: root.bgSort === "cpu"; onClicked: root.bgSort = "cpu" }
+                    PillButton { text: "Nach Speicher"; selected: root.bgSort === "mem"; onClicked: root.bgSort = "mem" }
                 }
 
                 Card {
@@ -528,7 +813,7 @@ ColumnLayout {
                         text: "Hintergrund & System"
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(15 * Theme.fontScale)
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
                         color: Theme.textPrimary
                     }
                     Text {
@@ -553,6 +838,60 @@ ColumnLayout {
                 }
             }
 
+            // ------------------------------------------------------------ Weitere Laufwerke
+            Card {
+                visible: root.disks.length > 1
+                Layout.fillWidth: true
+                contentSpacing: 8
+                Text {
+                    text: "Laufwerke"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(15 * Theme.fontScale)
+                    font.weight: Font.DemiBold
+                    color: Theme.textPrimary
+                }
+                Repeater {
+                    model: root.disks
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 3
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: modelData.mount || "/"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12.5 * Theme.fontScale)
+                                font.weight: Font.Medium
+                                color: Theme.textPrimary
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
+                            }
+                            Text {
+                                text: root.fmtGb(modelData.used) + " / " + root.fmtGb(modelData.total)
+                                    + " (" + (modelData.percent || 0).toFixed(0) + " %)"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11.5 * Theme.fontScale)
+                                color: Theme.textSecondary
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 5
+                            radius: 2.5
+                            color: Theme.surfaceControl
+                            clip: true
+                            Rectangle {
+                                height: parent.height
+                                width: parent.width * Math.min(1, (modelData.percent || 0) / 100)
+                                radius: 2.5
+                                color: (modelData.percent || 0) > 90 ? Theme.warn : Theme.teal
+                            }
+                        }
+                    }
+                }
+            }
+
             Item { Layout.preferredHeight: 8 }
         }
     }
@@ -569,18 +908,10 @@ ColumnLayout {
 
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 58
+                implicitHeight: 56
                 radius: Theme.radiusSmall
                 color: rowMa.containsMouse ? Theme.surfaceHover : "transparent"
-                scale: rowMa.pressed ? 0.99 : 1.0
                 Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
-                Behavior on scale {
-                    SpringAnimation {
-                        spring: Theme.springPress
-                        damping: Theme.springPressDamping
-                        epsilon: Theme.springEpsilon
-                    }
-                }
 
                 RowLayout {
                     z: 2
@@ -592,7 +923,7 @@ ColumnLayout {
                     AppIcon {
                         iconName: modelData.icon || "application-x-executable"
                         label: modelData.name
-                        iconSize: 36
+                        iconSize: 34
                     }
 
                     ColumnLayout {
@@ -611,7 +942,7 @@ ColumnLayout {
                             }
                             Rectangle {
                                 visible: modelData.kind === "system" || modelData.protected
-                                implicitWidth: badgeText.implicitWidth + 14
+                                implicitWidth: badgeText.implicitWidth + 12
                                 implicitHeight: 18
                                 radius: 9
                                 color: Qt.alpha(modelData.kind === "system" ? Theme.textSecondary : Theme.warn, 0.16)
@@ -662,6 +993,7 @@ ColumnLayout {
                     }
                     DotMenu {
                         visible: modelData.kind === "app" && !modelData.protected
+                        accessibleName: "Aktionen für " + modelData.name
                         Layout.alignment: Qt.AlignVCenter
                         Controls.MenuItem {
                             text: "Beenden"
@@ -682,7 +1014,7 @@ ColumnLayout {
                         Layout.preferredWidth: 16
                         horizontalAlignment: Text.AlignHCenter
                         rotation: groupRowRoot.open ? 90 : 0
-                        Behavior on rotation { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSpring } }
+                        Behavior on rotation { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
                     }
                 }
 
@@ -699,7 +1031,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 implicitHeight: groupRowRoot.open ? detailCol.implicitHeight : 0
                 clip: true
-                Behavior on implicitHeight { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSpring } }
+                Behavior on implicitHeight { NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth } }
 
                 ColumnLayout {
                     id: detailCol
@@ -711,13 +1043,13 @@ ColumnLayout {
                         delegate: RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
-                            Layout.leftMargin: 52
+                            Layout.leftMargin: 50
                             Layout.rightMargin: 10
                             implicitHeight: 34
                             spacing: 8
 
                             Text {
-                                text: modelData.name
+                                text: modelData.name + "  ·  PID " + modelData.pid
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Math.round(12 * Theme.fontScale)
                                 color: Theme.textPrimary
@@ -747,6 +1079,20 @@ ColumnLayout {
                             }
                             DotMenu {
                                 visible: modelData.is_user
+                                accessibleName: "Optionen für Prozess " + modelData.name
+                                Controls.MenuItem {
+                                    text: "Priorität: Niedrig (Nice 10)"
+                                    onTriggered: root.setPriority(modelData, 10, "Niedrig")
+                                }
+                                Controls.MenuItem {
+                                    text: "Priorität: Normal (Nice 0)"
+                                    onTriggered: root.setPriority(modelData, 0, "Normal")
+                                }
+                                Controls.MenuItem {
+                                    text: "Priorität: Etwas höher (Nice -5)"
+                                    onTriggered: root.setPriority(modelData, -5, "Etwas höher")
+                                }
+                                Controls.MenuSeparator {}
                                 Controls.MenuItem {
                                     text: "Sofort beenden"
                                     onTriggered: root.killOne(modelData, true)
@@ -761,7 +1107,7 @@ ColumnLayout {
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(11 * Theme.fontScale)
                         color: Theme.textSecondary
-                        Layout.leftMargin: 52
+                        Layout.leftMargin: 50
                         Layout.bottomMargin: 8
                     }
                 }
@@ -801,6 +1147,7 @@ ColumnLayout {
             Item { Layout.fillWidth: true }
             PillButton { text: "Abbrechen"; onClicked: killDialog.reject() }
             PrimaryButton {
+                destructive: root.killForce
                 text: root.killForce ? "Sofort beenden" : "Beenden"
                 onClicked: {
                     if (root.killTarget) {

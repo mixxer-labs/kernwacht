@@ -1,55 +1,42 @@
 import QtQuick
 import Kernwacht
 
-// Segmented Control mit elastisch gleitender Glas-Linse.
-// Exakte Positionierung anhand der realen Segmentbreiten (nie abgeschnitten).
+// Klassisches macOS Segmented Control mit geschmeidiger Auswahlkachel.
 Item {
     id: root
     property var model: []
     property int currentIndex: 0
     signal selected(int index)
 
-    implicitWidth: segRow.implicitWidth + 8
-    implicitHeight: 38
+    implicitWidth: segRow.implicitWidth + 6
+    implicitHeight: 32
 
     readonly property int _count: root.model ? root.model.length : 0
 
     Rectangle {
         anchors.fill: parent
-        radius: height / 2
-        color: Theme.surfaceGrouped
+        radius: Theme.radiusSmall
+        color: Theme.dark ? Qt.rgba(1.0, 1.0, 1.0, 0.06) : Qt.rgba(0.0, 0.0, 0.0, 0.06)
         border.color: Theme.hairlineEffective
         border.width: 1
     }
 
     Rectangle {
         id: lens
-        height: 32
-        radius: 16
+        height: 26
+        radius: Theme.radiusSmall - 2
         y: 3
         readonly property Item activeItem: segRepeater.itemAt(root.currentIndex)
-        width: activeItem ? activeItem.width : (segRow.width > 0 && root._count > 0 ? segRow.width / root._count : 0)
-        x: 4 + (activeItem ? activeItem.x : (root._count > 0 ? root.currentIndex * width : 0))
+        width: activeItem ? Math.max(24, activeItem.width) : 0
+        x: activeItem ? (segRow.x + activeItem.x) : 3
         color: Theme.segLens
         border.color: Theme.segLensBorder
         border.width: 1
-        property bool _ready: false
-        Component.onCompleted: _ready = true
         Behavior on x {
-            enabled: lens._ready
-            SpringAnimation {
-                spring: Theme.springLens
-                damping: Theme.springLensDamping
-                epsilon: 0.2
-            }
+            NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth }
         }
         Behavior on width {
-            enabled: lens._ready
-            SpringAnimation {
-                spring: Theme.springLens
-                damping: Theme.springLensDamping
-                epsilon: 0.2
-            }
+            NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth }
         }
     }
 
@@ -66,8 +53,10 @@ Item {
                 required property int index
                 property bool showFocusRing: false
                 property bool _fromMouse: false
-                implicitWidth: segLabel.implicitWidth + 28
-                implicitHeight: 32
+                implicitWidth: segLabel.implicitWidth + 26
+                implicitHeight: 26
+                width: implicitWidth
+                height: implicitHeight
                 activeFocusOnTab: root.enabled
                 readonly property string segText: typeof modelData === "string" ? modelData : (modelData.label || "")
                 Accessible.role: Accessible.Button
@@ -81,7 +70,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: -2
-                    radius: 16
+                    radius: Theme.radiusSmall
                     color: "transparent"
                     border.color: Theme.accent
                     border.width: 2
@@ -97,15 +86,7 @@ Item {
                     font.weight: root.currentIndex === index ? Font.DemiBold : Font.Medium
                     color: root.currentIndex === index ? Theme.textPrimary
                          : (segMa.containsMouse ? Theme.textPrimary : Theme.textSecondary)
-                    scale: segMa.pressed ? 0.94 : 1.0
                     Behavior on color { ColorAnimation { duration: Theme.animFastMs; easing.type: Theme.easingSmooth } }
-                    Behavior on scale {
-                        SpringAnimation {
-                            spring: Theme.springPress
-                            damping: Theme.springPressDamping
-                            epsilon: Theme.springEpsilon
-                        }
-                    }
                 }
                 MouseArea {
                     id: segMa
@@ -113,6 +94,7 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     enabled: root.enabled
+                    onPressed: { segItem._fromMouse = true; segItem.showFocusRing = false }
                     onClicked: {
                         segItem.showFocusRing = false
                         root.selected(index)
