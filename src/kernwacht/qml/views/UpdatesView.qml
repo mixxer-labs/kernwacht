@@ -40,6 +40,8 @@ ColumnLayout {
     property string historySearch: ""
     property var pinsState: backend ? backend.pinsState : ({ "skipped": {}, "held": {} })
     property bool pinnedExpanded: false
+    property var pinDraft: null    // {mode, key, version, label, source}
+    property string pinReasonInput: ""
     // Fehlertext blockiert die Anzeige nur, wenn es keine installierbaren Ergebnisse gibt
     readonly property bool hasErrorNoResult: errorText.length > 0 && root.activeTotalCount === 0
 
@@ -376,15 +378,43 @@ ColumnLayout {
         root.selAppImage = ({})
         if (root.totalSelected() > 0) installConfirmDialog.open()
     }
-    function skipVersionFor(key, version, label) {
-        if (!backend || !key) return
-        backend.skipUpdateVersion(key, version || "", label || key)
-        root.toastRequested("Version übersprungen: " + (label || key), false)
+    function selectOnlyApps() {
+        var d = {}, f = {}, sa = {}
+        root.appDnfItems.forEach(function (x) { d[x.name] = true })
+        root.fpItems.forEach(function (x) { f[x.scope + ":" + x.app_id] = true })
+        root.autoStandaloneItems.forEach(function (x, i) { sa[root.standaloneKey(x, i)] = true })
+        root.selDnf = d
+        root.selFp = f
+        root.selFw = ({})
+        root.selRuntime = ({})
+        root.selTools = ({})
+        root.selStandalone = sa
+        root.selAppImage = ({})
+        root.toastRequested("Nur Apps ausgewählt (" + root.totalSelected() + ")", false)
     }
-    function holdFor(key, label) {
-        if (!backend || !key) return
-        backend.holdUpdateItem(key, label || key)
-        root.toastRequested("Updates pausiert für " + (label || key), false)
+    function selectOnlyTools() {
+        var t = {}
+        root.toolItems.forEach(function (x, i) { t[root.toolKey(x, i)] = true })
+        root.selDnf = ({})
+        root.selFp = ({})
+        root.selFw = ({})
+        root.selRuntime = ({})
+        root.selTools = t
+        root.selStandalone = ({})
+        root.selAppImage = ({})
+        root.toastRequested("Nur Werkzeuge ausgewählt (" + root.totalSelected() + ")", false)
+    }
+    function skipVersionFor(key, version, label, source) {
+        if (!key) return
+        root.pinDraft = { mode: "skip", key: key, version: version || "", label: label || key, source: source || "" }
+        root.pinReasonInput = ""
+        pinReasonDialog.open()
+    }
+    function holdFor(key, label, source) {
+        if (!key) return
+        root.pinDraft = { mode: "hold", key: key, version: "", label: label || key, source: source || "" }
+        root.pinReasonInput = ""
+        pinReasonDialog.open()
     }
     function unpinKey(key) {
         if (!backend || !key) return
@@ -453,6 +483,10 @@ ColumnLayout {
         if (!plan || !plan.steps || !plan.steps.length) {
             toastRequested("Bitte wähle zuerst mindestens ein Update aus.", true)
             return
+        }
+        // Vor dem Update automatisch einen System-Snapshot anlegen (einstellbar)
+        if (backend.snapshots && backend.settings.value("auto_snapshot_before_update") !== false) {
+            backend.snapshots.createAsync("Vor Update (" + root.totalSelected() + ")", "preupdate")
         }
         logText = ""
         installTotalSteps = plan.steps.length
@@ -602,31 +636,42 @@ ColumnLayout {
                 }
             }
 
-            // ------------------------------------------------------------ Kernwacht-Update verfügbar
+            // ------------------------------------------------------------ Kernwacht-Update verfügbar / automatisch installiert
             Card {
-                visible: !!(root.appInfo && root.appInfo.state === "available")
+                visible: !!(root.appInfo && (root.appInfo.state === "available" || root.appInfo.state === "installed_pending_restart"))
                 Layout.fillWidth: true
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 12
                     Text {
                         Layout.fillWidth: true
-                        text: "Kernwacht" + (root.appInfo && root.appInfo.latest ? " " + root.appInfo.latest : "") + " ist verfügbar. Mit geprüfter Prüfsumme – installiert wird nur nach deinem Klick."
+                        text: root.appInfo && root.appInfo.state === "installed_pending_restart"
+                            ? "Kernwacht " + (root.appInfo.latest || "") + " wurde automatisch installiert. Starte neu, um die neue Version zu nutzen."
+                            : "Kernwacht" + (root.appInfo && root.appInfo.latest ? " " + root.appInfo.latest : "") + " ist verfügbar. Mit geprüfter Prüfsumme und Backup."
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(13 * Theme.fontScale)
                         color: Theme.textPrimary
                         wrapMode: Text.WordWrap
                     }
                     PrimaryButton {
-                        visible: !!(root.appInfo && root.appInfo.can_update)
+                        visible: !!(root.appInfo && root.appInfo.state === "installed_pending_restart")
+                        text: "Jetzt neu starten"
+                        onClicked: if (backend && backend.appUpdate) backend.appUpdate.restart_now()
+                    }
+                    PrimaryButton {
+                        visible: !!(root.appInfo && root.appInfo.state === "available" && root.appInfo.can_update)
                         text: "Kernwacht aktualisieren"
                         busy: !!(root.appInfo && root.appInfo.installing)
-                        onClicked: backend.appUpdate.install_async()
+                        onClicked: backend.appUpdate.install_async(false)
                     }
                     PillButton {
-                        visible: !!(root.appInfo && !root.appInfo.can_update)
+                        visible: !!(root.appInfo && root.appInfo.state === "available" && !root.appInfo.can_update)
                         text: "Release-Seite öffnen"
                         onClicked: backend.appUpdate.open_release_page()
+                    }
+                    PillButton {
+                        text: "Details"
+                        onClicked: if (backend) backend.requestView(3)
                     }
                 }
             }
@@ -994,6 +1039,16 @@ ColumnLayout {
                         }
                     }
                     Item { Layout.fillWidth: true }
+                    PillButton {
+                        visible: root.appsCount > 0 && root.appsCount < root.activeTotalCount
+                        text: "Nur Apps"
+                        onClicked: root.selectOnlyApps()
+                    }
+                    PillButton {
+                        visible: root.toolItems.length > 0 && root.toolItems.length < root.activeTotalCount
+                        text: "Nur Werkzeuge"
+                        onClicked: root.selectOnlyTools()
+                    }
                     PillButton {
                         visible: root.activeTotalCount > 0
                         text: "Übersicht kopieren"
@@ -1590,6 +1645,7 @@ ColumnLayout {
                             color: Theme.textSecondary
                         }
                     }
+                    Item { Layout.fillWidth: true }
                     PillButton {
                         text: root.systemExpanded ? "Weniger anzeigen" : root.visibleSystemDnfItems.length + " anzeigen"
                         onClicked: root.systemExpanded = !root.systemExpanded
@@ -2229,6 +2285,55 @@ ColumnLayout {
             }
             Item { Layout.fillWidth: true }
             PillButton { text: "Schließen"; onClicked: historyDialog.reject() }
+        }
+    }
+
+    GlassDialog {
+        id: pinReasonDialog
+        title: root.pinDraft && root.pinDraft.mode === "hold" ? "Updates pausieren" : "Version überspringen"
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Text {
+                text: root.pinDraft
+                    ? (root.pinDraft.mode === "hold"
+                        ? "Alle künftigen Updates für „" + root.pinDraft.label + "“ werden pausiert."
+                        : "Version " + (root.pinDraft.version || "?") + " von „" + root.pinDraft.label + "“ wird übersprungen. Neuere Versionen erscheinen wieder normal.")
+                    : ""
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(13 * Theme.fontScale)
+                color: Theme.textPrimary
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            AppleSearchField {
+                Layout.fillWidth: true
+                label: "Optionaler Grund"
+                placeholderText: "Optionaler Grund (z. B. Kompatibilität) …"
+                text: root.pinReasonInput
+                onTextEdited: (t) => root.pinReasonInput = t
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            PillButton { text: "Abbrechen"; onClicked: pinReasonDialog.reject() }
+            PrimaryButton {
+                text: root.pinDraft && root.pinDraft.mode === "hold" ? "Pausieren" : "Überspringen"
+                onClicked: {
+                    if (backend && root.pinDraft) {
+                        var d = root.pinDraft
+                        if (d.mode === "hold")
+                            backend.holdUpdateItemWithReason(d.key, d.label, root.pinReasonInput, d.source)
+                        else
+                            backend.skipUpdateVersionWithReason(d.key, d.version, d.label, root.pinReasonInput, d.source)
+                        root.toastRequested(
+                            d.mode === "hold" ? ("Updates pausiert für " + d.label) : ("Version übersprungen: " + d.label),
+                            false)
+                    }
+                    pinReasonDialog.accept()
+                }
+            }
         }
     }
 }

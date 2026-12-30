@@ -18,8 +18,12 @@ ColumnLayout {
     property string storeQuery: ""
     property string installingAppId: ""
     property string search: ""
-    property string filter: "Alle"           // Alle | Update verfügbar | Flatpak | System | Lokal
+    property string filter: "Alle"           // Alle | Favoriten | Update verfügbar | Flatpak | System | Lokal
+    property string categoryFilter: "Alle"
     property string sortMode: "name"         // name | size | updates
+    property var favorites: backend ? root.toArr(backend.favoritesList) : []
+    property var detailPermissions: []
+    property bool detailPermissionsLoading: false
     property bool showSystemComponents: false
     property bool selectMode: false
     property var selectedIds: ({})
@@ -68,14 +72,30 @@ ColumnLayout {
             list = list.filter(function (a) { return !a.system_component })
         return list
     }
+    readonly property int favAppCount: root.baseVisibleApps.filter(function (a) { return root.isFavorite(a) }).length
     readonly property int updateAppCount: root.baseVisibleApps.filter(function (a) { return root.hasUpdate(a) }).length
     readonly property int flatpakAppCount: root.baseVisibleApps.filter(function (a) { return a.source === "Flatpak" }).length
     readonly property int systemAppCount: root.baseVisibleApps.filter(function (a) { return a.source === "Systempaket" }).length
     readonly property int localAppCount: root.baseVisibleApps.filter(function (a) { return a.source === "Lokal" }).length
+    readonly property var availableCategories: {
+        var seen = {}
+        root.baseVisibleApps.forEach(function (a) {
+            var c = a.category || ""
+            if (c && c !== "Sonstige" && c !== "Flatpak") seen[c] = true
+        })
+        return ["Alle"].concat(Object.keys(seen).sort())
+    }
+
+    function isFavorite(a) {
+        if (!a) return false
+        return root.favorites.indexOf(String(a.id || "")) >= 0
+    }
 
     readonly property var filtered: {
         var list = root.baseVisibleApps.slice()
-        if (filter === "Update verfügbar")
+        if (filter === "Favoriten")
+            list = list.filter(function (a) { return root.isFavorite(a) })
+        else if (filter === "Update verfügbar")
             list = list.filter(function (a) { return root.hasUpdate(a) })
         else if (filter === "Flatpak")
             list = list.filter(function (a) { return a.source === "Flatpak" })
@@ -83,6 +103,8 @@ ColumnLayout {
             list = list.filter(function (a) { return a.source === "Systempaket" })
         else if (filter === "Lokal")
             list = list.filter(function (a) { return a.source === "Lokal" })
+        if (root.categoryFilter !== "Alle")
+            list = list.filter(function (a) { return (a.category || "") === root.categoryFilter })
         if (search.length > 1) {
             var q = search.toLowerCase()
             list = list.filter(function (a) {
@@ -90,6 +112,7 @@ ColumnLayout {
                     || (a.comment || "").toLowerCase().indexOf(q) >= 0
                     || (a.generic_name || "").toLowerCase().indexOf(q) >= 0
                     || (a.version || "").toLowerCase().indexOf(q) >= 0
+                    || (a.category || "").toLowerCase().indexOf(q) >= 0
             })
         }
         list.sort(function (a, b) {
@@ -189,6 +212,15 @@ ColumnLayout {
             if (preview && preview.error)
                 root.toastRequested(String(preview.error), true)
         }
+        function onFavoritesChanged() {
+            root.favorites = root.toArr(backend.favoritesList)
+        }
+        function onAppPermissionsDone(res) {
+            if (root.detailApp && res && res.app_id === root.detailApp.app_id) {
+                root.detailPermissions = root.toArr(res.permissions)
+                root.detailPermissionsLoading = false
+            }
+        }
     }
 
     Connections {
@@ -286,6 +318,14 @@ ColumnLayout {
             }
         }
         PillButton {
+            visible: root.mode === "installed" && root.baseVisibleApps.length > 0
+            text: "Liste kopieren"
+            onClicked: {
+                if (backend && backend.copyAppsMarkdown())
+                    root.toastRequested("App-Liste als Markdown kopiert", false)
+            }
+        }
+        PillButton {
             visible: root.mode === "installed"
             text: "Aktualisieren"
             enabled: !(backend && backend.apps.scanning) && !(backend && backend.operationBusy)
@@ -345,6 +385,14 @@ ColumnLayout {
                 onClicked: root.filter = "Alle"
             }
             PillButton {
+                visible: root.favAppCount > 0 || root.filter === "Favoriten"
+                text: "Favoriten"
+                dotColor: Theme.warn
+                count: root.favAppCount
+                selected: root.filter === "Favoriten"
+                onClicked: root.filter = "Favoriten"
+            }
+            PillButton {
                 visible: root.updateAppCount > 0 || root.filter === "Update verfügbar"
                 text: "Update verfügbar"
                 dotColor: Theme.accent
@@ -372,6 +420,21 @@ ColumnLayout {
                 count: root.localAppCount
                 selected: root.filter === "Lokal"
                 onClicked: root.filter = "Lokal"
+            }
+        }
+
+        Flow {
+            visible: root.availableCategories.length > 2
+            Layout.fillWidth: true
+            spacing: 5
+            Repeater {
+                model: root.availableCategories
+                delegate: PillButton {
+                    required property var modelData
+                    text: modelData === "Alle" ? "Alle Kategorien" : modelData
+                    selected: root.categoryFilter === modelData
+                    onClicked: root.categoryFilter = modelData
+                }
             }
         }
 
@@ -984,10 +1047,56 @@ ColumnLayout {
                 color: Theme.textSecondary
             }
             Text {
+                visible: !!(root.detailApp && root.detailApp.category && root.detailApp.category.length > 0)
+                text: "Kategorie: " + (root.detailApp ? root.detailApp.category : "")
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(12 * Theme.fontScale)
+                color: Theme.textSecondary
+            }
+            Text {
                 text: "Größe: " + root.fmtSize(root.detailApp ? root.detailApp.size_kb : null)
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.round(12 * Theme.fontScale)
                 color: Theme.textSecondary
+            }
+            ColumnLayout {
+                visible: !!(root.detailApp && root.detailApp.source === "Flatpak")
+                Layout.fillWidth: true
+                spacing: 4
+                Text {
+                    text: root.detailPermissionsLoading
+                        ? "Berechtigungen werden geprüft …"
+                        : (root.detailPermissions.length > 0 ? "Flatpak-Berechtigungen:" : "Keine besonderen Berechtigungen gemeldet.")
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(12 * Theme.fontScale)
+                    font.weight: Font.Medium
+                    color: Theme.textPrimary
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Repeater {
+                        model: root.detailPermissions
+                        delegate: Rectangle {
+                            required property var modelData
+                            implicitWidth: permTxt.implicitWidth + 14
+                            implicitHeight: 20
+                            radius: 10
+                            color: modelData.risk === "high" ? Qt.alpha(Theme.danger, 0.16)
+                                 : (modelData.risk === "warn" ? Qt.alpha(Theme.warn, 0.16) : Theme.surfaceControl)
+                            Text {
+                                id: permTxt
+                                anchors.centerIn: parent
+                                text: modelData.label || ""
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(10.5 * Theme.fontScale)
+                                font.weight: Font.Medium
+                                color: modelData.risk === "high" ? Theme.danger
+                                     : (modelData.risk === "warn" ? Theme.warn : Theme.textSecondary)
+                            }
+                        }
+                    }
+                }
             }
             Text {
                 visible: !!(root.detailApp && (root.detailApp.app_id || root.detailApp.pkg || root.detailApp.desktop))
@@ -1012,6 +1121,27 @@ ColumnLayout {
         }
         footer: RowLayout {
             spacing: 8
+            PillButton {
+                visible: root.detailApp !== null
+                text: root.isFavorite(root.detailApp) ? "★ Favorit" : "☆ Favorit"
+                selected: root.isFavorite(root.detailApp)
+                onClicked: {
+                    if (backend && root.detailApp) {
+                        var nowFav = backend.toggleFavoriteApp(root.detailApp.id)
+                        root.toastRequested(nowFav ? "Zu Favoriten hinzugefügt" : "Aus Favoriten entfernt", false)
+                    }
+                }
+            }
+            PillButton {
+                visible: !!(root.detailApp && root.detailApp.source === "Flatpak")
+                text: "Cache leeren"
+                onClicked: {
+                    if (backend && root.detailApp) {
+                        var freed = backend.clearFlatpakCache(root.detailApp.app_id)
+                        root.toastRequested(freed > 0 ? ("Cache geleert (" + root.fmtBytes(freed) + " frei)") : "Cache ist bereits leer", false)
+                    }
+                }
+            }
             PillButton {
                 visible: !!(root.detailApp && (root.detailApp.app_id || root.detailApp.pkg))
                 text: "Kennung kopieren"
@@ -1048,7 +1178,18 @@ ColumnLayout {
         }
     }
 
-    onDetailAppChanged: if (detailApp) detailDialog.open()
+    onDetailAppChanged: {
+        if (detailApp) {
+            root.detailPermissions = []
+            if (detailApp.source === "Flatpak" && backend) {
+                root.detailPermissionsLoading = true
+                backend.fetchFlatpakPermissions(detailApp.app_id, detailApp.scope || "user")
+            } else {
+                root.detailPermissionsLoading = false
+            }
+            detailDialog.open()
+        }
+    }
 
     // ------------------------------------------------------------ Detail Entdecken
     GlassDialog {

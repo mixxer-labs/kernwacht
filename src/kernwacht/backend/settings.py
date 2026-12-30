@@ -38,6 +38,8 @@ _DEFAULTS = {
     "reduce_transparency": False,
     "reduce_motion": False,           # Reduzierte Bewegung
     "app_updates_enabled": True,      # Beim Start nach neuer Kernwacht-Version suchen
+    "app_auto_install": True,         # Neue stabile Kernwacht-Releases automatisch installieren
+    "auto_snapshot_before_update": True,  # Vor Update-Läufen automatisch Snapshot anlegen
     "text_size": "standard",          # standard | large | extra (Textgröße der Oberfläche)
     "seen_welcome": False,            # Begrüßungs-Hinweis schon gesehen/abgeschaltet
 }

@@ -4,6 +4,62 @@
 
 Noch keine Änderungen.
 
+## 6.0.0 – 2026-12-30
+
+Riesiges Upgrade zur vollwertigen Versions-, Update- und App-Zentrale –
+inklusive automatischer Selbst-Aktualisierung über GitHub-Releases,
+System-Snapshots mit exaktem Diff, erweitertem App-Manager und Rollback.
+
+- **Echtes automatisches Kernwacht-Update (GitHub-Releases):**
+  - Neuer Standard-Schalter `app_auto_install` (in „Versionen → Releases“
+    und „Einstellungen → App-Aktualisierung“): prüft GitHub-Releases,
+    verifiziert die SHA-256-Prüfsumme doppelt, sichert die Alt-Version unter
+    `backup-app` und installiert neue stabile Releases automatisch – sowohl
+    im Hintergrund-Timer (`kernwacht-check.py`) als auch direkt in der App
+    (wartet sicher auf Klick zum Neustarten, statt mitten in einer Bedienung
+    zu schließen).
+  - **Repo-Umzug behoben:** `DEFAULT_REPO` auf `mixxer-labs/kernwacht`
+    aktualisiert; Download-URLs des bisherigen Repos bleiben für Übergangs-
+    Releases weiter sicher erkannt.
+  - **1-Klick-Rollback:** die gesicherte Vorversion von Kernwacht lässt
+    sich jederzeit direkt aus „Versionen → Releases“ wiederherstellen.
+  - **Release-Historie & Changelog-Vorschau:** lädt veröffentlichte stabile
+    GitHub-Releases inklusive Datum, Archivgröße und aufklappbaren
+    Release-Notizen direkt in die App.
+- **Neuer Bereich „Versionen“ (`Strg+4`, 5-Tab-Navigation):**
+  - **Releases:** Kernwacht-Status, Auto-Update-Schalter, Rollback und
+    GitHub-Release-Historie.
+  - **Pausiert & Übersprungen:** angereicherte Pin-Regeln mit lesbarem
+    Namen, Quelle, Zeitstempel und optionalem Grund; Suche, „Alle freigeben“
+    sowie JSON-Export und -Import.
+  - **Snapshots & Vergleich:** neues Snapshot-Modul (`snapshots.py`, ohne
+    Root) – erfasst Systempakete, Flatpaks, Kernel und Pin-Anzahl; beliebige
+    zwei Snapshots lassen sich direkt vergleichen (`↑ aktualisiert`, `+ neu`,
+    `− entfernt`, Kernel-Wechsel).
+  - **Verlauf:** voll integrierter, durchsuch- und filterbarer Update-Verlauf
+    für Systempakete und Kernwacht mit Kopier-Button.
+- **Pro-App-Manager (`Apps`):**
+  - **Favoriten:** Apps per Stern markieren und über den Chip „Favoriten“
+    sofort filtern.
+  - **Deutsche Kategorien:** automatische Übersetzung aus `.desktop`-Dateien
+    (Büro, Entwicklung, Medien, Internet, Grafik, Spiele, Werkzeuge u. a.)
+    samt Filter-Chips.
+  - **Flatpak-Berechtigungen & Cache:** verständliche Risiko-Badges
+    (Netzwerk, Alle Dateien, SSH-Schlüssel, USB/Geräte u. a.) live im
+    Detail-Dialog sowie 1-Klick-„Cache leeren“.
+  - **Markdown-Export:** „Liste kopieren“ exportiert alle installierten Apps
+    samt Version, Quelle und Kennung.
+- **Stärkere Update-Verwaltung (`Updates`) & Systempflege (`Einstellungen`):**
+  - Automatischer Vorab-Snapshot vor Update-Läufen
+    (`auto_snapshot_before_update`, Standard: ein).
+  - Neue Update-Presets **„Nur Apps“** und **„Nur Werkzeuge“** zusätzlich zu
+    „Nur Sicherheit“, sowie optionaler Grund-Dialog beim Überspringen oder
+    Pausieren.
+  - Neue 1-Klick-Wartungswerkzeuge ohne Root: **„Flatpak reparieren
+    (Benutzer)“** und **„Icon-Cache neu aufbauen“**.
+  - `Strg+K` Schnellbefehle erweitert um Versionen, Snapshots, Pausierte,
+    Kernwacht-Update und App-Export; `Strg+5` / `Strg+,` für Einstellungen.
+
 ## 5.0.0 – 2026-12-30
 
 Ruhiger, echter Apple-Dark-Mode, Spotlight-Schnellbefehle (`Strg+K`), volles

@@ -19,6 +19,120 @@ RESIDUE_DIRS = ["~/.config", "~/.cache", "~/.local/share"]
 _HIDE_NAME_PATTERNS = ("*.desktop",)
 
 
+_CATEGORY_LABELS = (
+    ("Development", "Entwicklung"),
+    ("AudioVideo", "Medien"),
+    ("Audio", "Medien"),
+    ("Video", "Medien"),
+    ("Graphics", "Grafik"),
+    ("Office", "Büro"),
+    ("Network", "Internet"),
+    ("Game", "Spiele"),
+    ("Education", "Bildung"),
+    ("Science", "Wissenschaft"),
+    ("Utility", "Werkzeuge"),
+    ("System", "System"),
+    ("Settings", "System"),
+)
+
+
+def map_desktop_category(raw: str) -> str:
+    """Übersetzt Desktop-Entry-Kategorien in einen kurzen deutschen Begriff."""
+    tokens = {t.strip() for t in str(raw or "").split(";") if t.strip()}
+    for key, label in _CATEGORY_LABELS:
+        if key in tokens:
+            return label
+    return "Sonstige"
+
+
+def parse_flatpak_permissions(text: str) -> list[dict]:
+    """Parst `flatpak info --show-permissions <id>` in verständliche Badges."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    section = ""
+
+    def _add(label: str, risk: str = "normal") -> None:
+        if label not in seen:
+            seen.add(label)
+            out.append({"label": label, "risk": risk})
+
+    for line in str(text or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip().lower()
+            continue
+        if "=" not in s:
+            continue
+        key, val = s.split("=", 1)
+        key = key.strip().lower()
+        vals = [v.strip() for v in val.split(";") if v.strip()]
+        if section == "context":
+            if key == "shared":
+                if "network" in vals:
+                    _add("Netzwerk", "normal")
+                if "ipc" in vals:
+                    _add("IPC", "normal")
+            elif key == "sockets":
+                if "wayland" in vals:
+                    _add("Wayland", "normal")
+                if "x11" in vals:
+                    _add("X11", "normal")
+                if "pulseaudio" in vals:
+                    _add("Audio", "normal")
+                if "ssh-auth" in vals:
+                    _add("SSH-Schlüssel", "high")
+                if "session-bus" in vals or "system-bus" in vals:
+                    _add("System-Bus", "warn")
+            elif key == "devices":
+                if "all" in vals:
+                    _add("Alle Geräte / USB", "high")
+                elif "dri" in vals:
+                    _add("Grafikbeschleunigung", "normal")
+                elif "kvm" in vals:
+                    _add("Virtualisierung", "warn")
+            elif key == "filesystems":
+                for fs in vals:
+                    fsl = fs.lower()
+                    if fsl in ("host", "host:rw"):
+                        _add("Alle Dateien", "high")
+                    elif fsl.startswith("host:ro"):
+                        _add("Alle Dateien (lesen)", "warn")
+                    elif fsl in ("home", "home:rw"):
+                        _add("Persönlicher Ordner", "warn")
+                    elif fsl.startswith("home:ro"):
+                        _add("Persönlicher Ordner (lesen)", "normal")
+                    elif fsl.startswith("xdg-download"):
+                        _add("Downloads", "normal")
+                    elif fsl.startswith("xdg-pictures"):
+                        _add("Bilder", "normal")
+                    elif fsl.startswith("xdg-documents"):
+                        _add("Dokumente", "normal")
+        elif section == "session bus policy":
+            if any("secrets" in key for _ in (0,)):
+                _add("Passwort-Speicher", "high")
+    return out
+
+
+def format_apps_markdown(apps: list[dict]) -> str:
+    """Exportiert eine installierte App-Liste als sauberes Markdown."""
+    lines = ["# Installierte Apps (Kernwacht)", ""]
+    for a in sorted(apps or [], key=lambda x: str(x.get("name", "")).lower()):
+        name = str(a.get("name") or "")
+        ver = str(a.get("version") or "").strip()
+        src = str(a.get("source") or "")
+        ident = str(a.get("app_id") or a.get("pkg") or "").strip()
+        parts = [f"- **{name}**"]
+        if ver:
+            parts.append(f"`{ver}`")
+        meta = [m for m in (src, ident) if m]
+        if meta:
+            parts.append(f"({', '.join(meta)})")
+        lines.append(" ".join(parts))
+    return "\n".join(lines)
+
+
 # Kern-Desktop- & System-Apps, deren Entfernung das System oder die Bedienbarkeit zerstört.
 _CRITICAL_DESKTOP_PKGS = {
     "plasma-desktop", "plasma-workspace", "plasma-systemsettings", "plasma-drkonqi",
@@ -658,9 +772,8 @@ class AppManagerService(QObject):
             safety, safety_reason = classify_app_safety(a)
             a["safety"] = safety
             a["safety_reason"] = safety_reason
-            # Systemkomponente = systemkritische Desktop-/Kernkomponente.
-            # Diese blendet die Apps-Ansicht standardmäßig aus (Schalter vorhanden).
             cats = (a.get("categories") or a.get("Categories") or "")
+            a["category"] = "Flatpak" if (a["source"] == "Flatpak" and not cats) else map_desktop_category(cats)
             a["system_component"] = bool(
                 safety == "critical"
                 or (a.get("pkg") or "").lower().startswith(("plasma-", "kf6-"))
@@ -720,6 +833,48 @@ class AppManagerService(QObject):
         if base.is_dir():
             out.append({"path": str(base), "kind": "Flatpak-Daten"})
         return out
+
+    def flatpak_permissions(self, app_id: str, scope: str = "user") -> list[dict]:
+        """Liest und übersetzt die Berechtigungen einer Flatpak-App."""
+        aid = str(app_id or "").strip()
+        if not aid or not re.match(r"^[A-Za-z0-9._-]+(\.[A-Za-z0-9._-]+)+$", aid):
+            return []
+        flag = "--system" if scope == "system" else "--user"
+        try:
+            r = run(["flatpak", "info", flag, "--show-permissions", aid], timeout=15)
+            if r.returncode == 0:
+                return parse_flatpak_permissions(r.stdout)
+        except Exception:  # noqa: BLE001
+            pass
+        return []
+
+    def clear_flatpak_cache(self, app_id: str) -> int:
+        """Leert sicher nur ~/.var/app/<id>/cache und gibt freigegebene Bytes zurück."""
+        aid = str(app_id or "").strip()
+        if not aid or not re.match(r"^[A-Za-z0-9._-]+(\.[A-Za-z0-9._-]+)+$", aid):
+            return 0
+        cache_dir = HOME / ".var" / "app" / aid / "cache"
+        if not cache_dir.is_dir():
+            return 0
+        import shutil
+        freed = dir_size(cache_dir)
+        for child in cache_dir.iterdir():
+            try:
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+            except OSError:
+                continue
+        return freed
+
+    def repair_flatpak_user(self) -> bool:
+        """Führt `flatpak repair --user` ohne Root aus."""
+        try:
+            r = run(["flatpak", "repair", "--user"], timeout=180)
+            return r.returncode == 0
+        except Exception:  # noqa: BLE001
+            return False
 
     # --------------------------------------------------- Deinstall-Vorschau --
     def uninstall_preview(self, app: dict) -> dict:

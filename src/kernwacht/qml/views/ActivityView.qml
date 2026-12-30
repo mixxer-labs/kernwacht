@@ -313,7 +313,7 @@ ColumnLayout {
                         PillButton {
                             visible: modelData.id && String(modelData.id).indexOf("disk-") === 0
                             text: "Aufräumen"
-                            onClicked: if (backend) backend.requestView(3)
+                            onClicked: if (backend) backend.requestView(4)
                         }
                         PillButton {
                             visible: !!(modelData.actions && modelData.actions.length > 0)

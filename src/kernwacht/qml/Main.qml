@@ -17,7 +17,7 @@ Controls.ApplicationWindow {
     color: Theme.bg
 
     // ---------------------------------------------------------------- Zustand
-    // 0 Updates · 1 Apps · 2 Task-Manager · 3 Einstellungen (unten verankert)
+    // 0 Updates · 1 Apps · 2 Task-Manager · 3 Versionen · 4 Einstellungen (unten verankert)
     property int currentIndex: 0
     property int updateCount: 0
     property string themeMode: backend ? backend.settings.value("theme") || "dark" : "dark"
@@ -29,13 +29,15 @@ Controls.ApplicationWindow {
     property bool loadedUpdates: true
     property bool loadedApps: false
     property bool loadedActivity: false
+    property bool loadedVersions: false
     property bool loadedSettings: false
 
     onCurrentIndexChanged: {
         if (currentIndex === 0) loadedUpdates = true
         else if (currentIndex === 1) loadedApps = true
         else if (currentIndex === 2) loadedActivity = true
-        else if (currentIndex === 3) loadedSettings = true
+        else if (currentIndex === 3) loadedVersions = true
+        else if (currentIndex === 4) loadedSettings = true
     }
 
     onUpdateCountChanged: {
@@ -65,6 +67,8 @@ Controls.ApplicationWindow {
         } else if (currentIndex === 1) {
             backend.apps.scan_async()
         } else if (currentIndex === 3) {
+            if (verLoader.item && verLoader.item.refreshAll) verLoader.item.refreshAll()
+        } else if (currentIndex === 4) {
             backend.cleaner.sizes_async()
             if (setLoader.item && setLoader.item.refreshAll) setLoader.item.refreshAll()
         }
@@ -82,9 +86,15 @@ Controls.ApplicationWindow {
             { id: "nav-discover", title: "Neue Apps entdecken", group: "Navigation", icon: "search", shortcut: "", keywords: "store flathub installieren" },
             { id: "nav-activity", title: "Task-Manager öffnen", group: "Navigation", icon: "activity", shortcut: "Strg+3", keywords: "cpu ram prozesse" },
             { id: "nav-activity-bg", title: "Hintergrund-Prozesse anzeigen", group: "Navigation", icon: "activity", shortcut: "", keywords: "dienste system" },
+            { id: "nav-versions", title: "Versionen-Zentrum öffnen", group: "Navigation", icon: "versions", shortcut: "Strg+4", keywords: "releases snapshots pins verlauf" },
+            { id: "nav-versions-snaps", title: "Snapshots & Vergleich öffnen", group: "Versionsverwaltung", icon: "versions", shortcut: "", keywords: "diff backup stand" },
+            { id: "nav-versions-pins", title: "Pausierte Updates verwalten", group: "Versionsverwaltung", icon: "shield", shortcut: "", keywords: "pin übersprungen eingefroren" },
+            { id: "snap-create", title: "System-Snapshot jetzt erstellen", group: "Versionsverwaltung", icon: "versions", shortcut: "", keywords: "sichern backup zustand" },
             { id: "nav-settings", title: "Einstellungen öffnen", group: "Navigation", icon: "settings", shortcut: "Strg+,", keywords: "optionen polkit" },
             { id: "upd-check", title: "Nach Updates suchen", group: "Updates", icon: "updates", shortcut: "Strg+R", keywords: "prüfen neu" },
             { id: "upd-history", title: "Update-Verlauf öffnen", group: "Updates", icon: "clock", shortcut: "", keywords: "historie log" },
+            { id: "apps-export", title: "App-Liste als Markdown kopieren", group: "Apps", icon: "apps", shortcut: "", keywords: "export backup liste" },
+            { id: "kw-check", title: "Nach Kernwacht-Update suchen", group: "App-Update", icon: "updates", shortcut: "", keywords: "self update github release" },
             { id: "care-clean", title: "Speicher aufräumen", group: "Systemsteuerung", icon: "care", shortcut: "", keywords: "cache papierkorb bereinigen" },
             { id: "theme-dark", title: "Design: Dunkel", group: "Darstellung", icon: "settings", shortcut: "", keywords: "dark mode" },
             { id: "theme-light", title: "Design: Hell", group: "Darstellung", icon: "today", shortcut: "", keywords: "light mode" },
@@ -130,9 +140,33 @@ Controls.ApplicationWindow {
             win.loadedActivity = true
             win.currentIndex = 2
             Qt.callLater(function () { if (actLoader.item) actLoader.item.tab = "background" })
-        } else if (actionId === "nav-settings") {
+        } else if (actionId === "nav-versions") {
             win.currentIndex = 3
+            if (verLoader.item) verLoader.item.tab = "releases"
+        } else if (actionId === "nav-versions-snaps") {
+            win.loadedVersions = true
+            win.currentIndex = 3
+            Qt.callLater(function () { if (verLoader.item) verLoader.item.tab = "snapshots" })
+        } else if (actionId === "nav-versions-pins") {
+            win.loadedVersions = true
+            win.currentIndex = 3
+            Qt.callLater(function () { if (verLoader.item) verLoader.item.tab = "pins" })
+        } else if (actionId === "snap-create") {
+            if (backend.snapshots) {
+                backend.snapshots.createAsync("Schnell-Snapshot", "manual")
+                win.showToast("Snapshot wird erstellt …", false)
+            }
+        } else if (actionId === "nav-settings") {
+            win.currentIndex = 4
             if (setLoader.item) setLoader.item.sectionFilter = "all"
+        } else if (actionId === "apps-export") {
+            if (backend.copyAppsMarkdown()) win.showToast("App-Liste als Markdown kopiert", false)
+        } else if (actionId === "kw-check") {
+            win.currentIndex = 3
+            if (backend.appUpdate) {
+                backend.appUpdate.check_async(true)
+                backend.appUpdate.fetch_releases_async()
+            }
         } else if (actionId === "upd-check") {
             win.currentIndex = 0
             Qt.callLater(function () {
@@ -140,13 +174,12 @@ Controls.ApplicationWindow {
                 else backend.updates.check_async(true)
             })
         } else if (actionId === "upd-history") {
-            win.currentIndex = 0
-            Qt.callLater(function () {
-                if (updLoader.item && updLoader.item.openHistory) updLoader.item.openHistory()
-            })
+            win.loadedVersions = true
+            win.currentIndex = 3
+            Qt.callLater(function () { if (verLoader.item) verLoader.item.tab = "history" })
         } else if (actionId === "care-clean") {
             win.loadedSettings = true
-            win.currentIndex = 3
+            win.currentIndex = 4
             Qt.callLater(function () {
                 if (setLoader.item) setLoader.item.sectionFilter = "care"
                 backend.cleaner.sizes_async()
@@ -188,7 +221,8 @@ Controls.ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.currentIndex = 1 }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.currentIndex = 2 }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.currentIndex = 3 }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.currentIndex = 3 }
+    Shortcut { sequence: "Ctrl+5"; onActivated: win.currentIndex = 4 }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.currentIndex = 4 }
     Shortcut { sequence: "Ctrl+K"; onActivated: win.openCommandPalette() }
     Shortcut { sequence: "Ctrl+/"; onActivated: shortcutsDialog.open() }
     Shortcut { sequence: "Ctrl+R"; onActivated: win.refreshCurrentView() }
@@ -247,7 +281,7 @@ Controls.ApplicationWindow {
     Connections {
         target: backend ? backend : null
         function onNavigateRequested(index) {
-            if (index >= 0 && index <= 3)
+            if (index >= 0 && index <= 4)
                 win.currentIndex = index
         }
     }
@@ -452,7 +486,7 @@ Controls.ApplicationWindow {
                         color: Theme.navLens
                         border.color: Theme.navLensBorder
                         border.width: 1
-                        y: win.currentIndex === 3 ? (parent.height - 36) : win.currentIndex * 40
+                        y: win.currentIndex === 4 ? (parent.height - 36) : win.currentIndex * 40
                         Behavior on y {
                             NumberAnimation { duration: Theme.animMs; easing.type: Theme.easingSmooth }
                         }
@@ -466,7 +500,8 @@ Controls.ApplicationWindow {
                             model: [
                                 { label: "Updates", icon: "updates" },
                                 { label: "Apps", icon: "apps" },
-                                { label: "Task-Manager", icon: "activity" }
+                                { label: "Task-Manager", icon: "activity" },
+                                { label: "Versionen", icon: "versions" }
                             ]
                             delegate: navItemDelegate
                         }
@@ -576,12 +611,24 @@ Controls.ApplicationWindow {
                     }
                 }
                 Loader {
+                    id: verLoader
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: win.loadedVersions
+                    enabled: win.currentIndex === 3
+                    opacity: win.currentIndex === 3 ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
+                    sourceComponent: VersionsView {
+                        onToastRequested: (m, err) => win.showToast(m, err)
+                    }
+                }
+                Loader {
                     id: setLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     active: win.loadedSettings
-                    enabled: win.currentIndex === 3
-                    opacity: win.currentIndex === 3 ? 1 : 0
+                    enabled: win.currentIndex === 4
+                    opacity: win.currentIndex === 4 ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Theme.animFastMs; easing.type: Theme.easingFade } }
                     sourceComponent: SettingsView {
                         onToastRequested: (m, err) => win.showToast(m, err)
@@ -726,21 +773,21 @@ Controls.ApplicationWindow {
         id: navItemDelegate2
         Item {
             id: navItem2
-            readonly property bool isCurrent: win.currentIndex === 3
+            readonly property bool isCurrent: win.currentIndex === 4
             property bool showFocusRing: false
             property bool _fromMouse: false
             Layout.fillWidth: true
             implicitHeight: 36
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
-            Accessible.name: "Einstellungen, Steuerung+4"
+            Accessible.name: "Einstellungen, Steuerung+Komma"
             onActiveFocusChanged: {
                 showFocusRing = activeFocus && !_fromMouse
                 if (!activeFocus) _fromMouse = false
             }
             Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    win.currentIndex = 3
+                    win.currentIndex = 4
                     event.accepted = true
                 }
             }
@@ -796,7 +843,7 @@ Controls.ApplicationWindow {
                 onPressed: { navItem2._fromMouse = true; navItem2.showFocusRing = false }
                 onClicked: {
                     navItem2.showFocusRing = false
-                    win.currentIndex = 3
+                    win.currentIndex = 4
                 }
             }
         }

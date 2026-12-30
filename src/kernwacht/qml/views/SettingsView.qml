@@ -33,6 +33,8 @@ ColumnLayout {
     property string powerCurrent: ""
     property var appInfo: backend && backend.appUpdate ? backend.appUpdate.info : ({})
     property bool appAutoUpdate: backend ? backend.settings.value("app_updates_enabled") !== false : true
+    property bool appAutoInstall: backend ? backend.settings.value("app_auto_install") !== false : true
+    property bool autoSnapshot: backend ? backend.settings.value("auto_snapshot_before_update") !== false : true
     property string textSize: backend ? backend.settings.value("text_size") || "standard" : "standard"
 
     readonly property var filteredAutostart: {
@@ -113,6 +115,8 @@ ColumnLayout {
             root.themeMode = backend.settings.value("theme") || "dark"
             root.refreshMode = backend.settings.value("refresh") || "standard"
             root.appAutoUpdate = backend.settings.value("app_updates_enabled") !== false
+            root.appAutoInstall = backend.settings.value("app_auto_install") !== false
+            root.autoSnapshot = backend.settings.value("auto_snapshot_before_update") !== false
             root.textSize = backend.settings.value("text_size") || "standard"
             if (backend.appUpdate) root.appInfo = backend.appUpdate.info
         }
@@ -128,6 +132,9 @@ ColumnLayout {
                                      : "Updates ohne Passwortabfrage deaktiviert")
                 : "Die Einstellung konnte nicht geändert werden. Die Passwort-Abfrage wurde abgebrochen.",
                 !ok)
+        }
+        function onMaintenanceDone(_kind, ok, msg) {
+            root.toastRequested(msg, !ok)
         }
     }
 
@@ -321,6 +328,71 @@ ColumnLayout {
                                 root.appAutoUpdate = on
                                 backend.settings.set("app_updates_enabled", on)
                                 if (on && backend.appUpdate) backend.appUpdate.check_async(false)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                text: "Neue Kernwacht-Versionen automatisch installieren"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
+                                font.weight: Font.Medium
+                                color: Theme.textPrimary
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                text: "Prüft GitHub-Releases im Hintergrund, verifiziert SHA-256 doppelt, legt ein Backup an und installiert neue stabile Versionen automatisch."
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
+                                color: Theme.textSecondary
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppleSwitch {
+                            accessibleName: "Neue Kernwacht-Versionen automatisch installieren"
+                            checked: root.appAutoInstall
+                            onToggled: (on) => {
+                                root.appAutoInstall = on
+                                backend.settings.set("app_auto_install", on)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                text: "Vor Updates automatisch System-Snapshot erstellen"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(13 * Theme.fontScale)
+                                color: Theme.textPrimary
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                text: "Ermöglicht den genauen Versionsvergleich unter „Versionen → Snapshots“."
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * Theme.fontScale)
+                                color: Theme.textSecondary
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        AppleSwitch {
+                            accessibleName: "Vor Updates automatisch Snapshot erstellen"
+                            checked: root.autoSnapshot
+                            onToggled: (on) => {
+                                root.autoSnapshot = on
+                                backend.settings.set("auto_snapshot_before_update", on)
                             }
                         }
                     }
@@ -821,6 +893,48 @@ ColumnLayout {
                                     onClicked: if (backend) backend.openPath(modelData.path)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ Wartungswerkzeuge
+            Card {
+                visible: root.sectionFilter === "all" || root.sectionFilter === "care"
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: "Wartung & Reparatur"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(16 * Theme.fontScale)
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        text: "Sichere 1-Klick-Werkzeuge ohne Administratorpasswort."
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * Theme.fontScale)
+                        color: Theme.textSecondary
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        PillButton {
+                            text: "Flatpak reparieren (Benutzer)"
+                            onClicked: if (backend) {
+                                root.toastRequested("Flatpak-Reparatur läuft …", false)
+                                backend.repairFlatpakUserAsync()
+                            }
+                        }
+                        PillButton {
+                            text: "Icon-Cache neu aufbauen"
+                            onClicked: if (backend) backend.rebuildIconCacheAsync()
+                        }
+                        PillButton {
+                            text: "Versionen-Zentrum öffnen"
+                            onClicked: if (backend) backend.requestView(3)
                         }
                     }
                 }

@@ -194,6 +194,18 @@ Canvas {
             ctx.moveTo(12.4, 7.6); ctx.lineTo(13.4, 7.6)
             ctx.moveTo(5.2, 10.8); ctx.lineTo(12.8, 10.8)
             ctx.stroke()
+        } else if (root.name === "versions") {
+            ctx.beginPath()
+            ctx.moveTo(9.0, 2.5)
+            ctx.lineTo(15.2, 6.0)
+            ctx.lineTo(9.0, 9.5)
+            ctx.lineTo(2.8, 6.0)
+            ctx.closePath()
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(2.8, 9.5); ctx.lineTo(9.0, 13.0); ctx.lineTo(15.2, 9.5)
+            ctx.moveTo(2.8, 12.7); ctx.lineTo(9.0, 16.0); ctx.lineTo(15.2, 12.7)
+            ctx.stroke()
         }
         ctx.restore()
     }

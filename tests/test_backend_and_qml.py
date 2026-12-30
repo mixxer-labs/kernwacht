@@ -278,7 +278,7 @@ def test_qml_all_views_and_signals_zero_warnings(qapp):
         assert eng.rootObjects(), "Main.qml konnte nicht geladen werden"
         root = eng.rootObjects()[0]
 
-        for idx in range(4):
+        for idx in range(5):
             root.setProperty("currentIndex", idx)
             qapp.processEvents()
 
@@ -397,8 +397,8 @@ def test_qml_all_views_and_signals_zero_warnings(qapp):
         })
         qapp.processEvents()
 
-        # Einstellungen (Index 3): Aufräumen sizesDone & allDone
-        root.setProperty("currentIndex", 3)
+        # Einstellungen (Index 4): Aufräumen sizesDone & allDone
+        root.setProperty("currentIndex", 4)
         qapp.processEvents()
         b.cleaner.sizesDone.emit({
             "items": [

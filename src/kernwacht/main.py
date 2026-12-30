@@ -31,9 +31,12 @@ from .backend.privileged_helper import (PrivilegedRunner, current_username,
                                         passwordless_enabled as _pw_enabled)
 from .backend.self_update import AppUpdateService
 from .backend.settings import SettingsService
+from .backend.snapshots import SnapshotService
 from .backend.updater import UpdaterService
 from .backend import version_pins
-from .backend.util import distro_family, distro_pretty_name, short_distro_name, system_pm_label
+from .backend.util import STATE_DIR, distro_family, distro_pretty_name, load_json, save_json, short_distro_name, system_pm_label
+
+FAVORITES_FILE = STATE_DIR / "favorites.json"
 
 
 def _polkit_policy_present() -> bool:
@@ -57,6 +60,9 @@ class Backend(QObject):
     iconRevisionChanged = Signal()
     operationBusyChanged = Signal()
     pinsChanged = Signal()
+    favoritesChanged = Signal()
+    appPermissionsDone = Signal("QVariant")
+    maintenanceDone = Signal(str, bool, str)
     navigateRequested = Signal(int)   # View-Wechsel durch UI-Aktionen (z. B. Insight-Karten)
 
     # Dienste als QML-Properties sichtbar machen (Attribute allein
@@ -73,6 +79,8 @@ class Backend(QObject):
     helper = Property("QObject*", lambda self: self._help, constant=True)
     installer = Property("QObject*", lambda self: self._inst, constant=True)
     appUpdate = Property("QObject*", lambda self: self._appupd, constant=True)
+    snapshots = Property("QObject*", lambda self: self._snaps, constant=True)
+    favoritesList = Property("QVariantList", lambda self: self._favorites, notify=favoritesChanged)
     distroName = Property(str, lambda self: getattr(self, "_distro_name", "Linux"),
                           constant=True)
     distroShortName = Property(str, lambda self: getattr(self, "_distro_short_name", "Linux"),
@@ -108,7 +116,11 @@ class Backend(QObject):
         self._pow = PowerService(self)
         self._help = PrivilegedRunner(self)
         self._inst = InstallController(self)
-        self._appupd = AppUpdateService(self)
+        self._snaps = SnapshotService(self)
+        self._appupd = AppUpdateService(
+            self, auto_install=self._set.get("app_auto_install", True) is not False)
+        favs = load_json(FAVORITES_FILE, [])
+        self._favorites: list[str] = [str(x) for x in favs] if isinstance(favs, list) else []
         try:
             self._distro_name = distro_pretty_name() or "Linux"
             self._distro_short_name = short_distro_name() or "Linux"
@@ -241,6 +253,9 @@ class Backend(QObject):
     @Slot()
     def _on_settings_changed(self) -> None:
         self.monitor.setInterval(self.settings.refresh_ms)
+        if getattr(self, "_appupd", None) is not None:
+            self._appupd.set_auto_install(
+                self.settings.get("app_auto_install", True) is not False)
         theme = self.settings.value("theme") or "dark"
         if theme != getattr(self, "_last_icon_theme", None):
             self._last_icon_theme = theme
@@ -368,20 +383,30 @@ class Backend(QObject):
         p.mkdir(parents=True, exist_ok=True)
         return str(p)
 
-    # --- Versionsverwaltung (Überspringen / Einfrieren) --------------------
+    # --- Versionsverwaltung (Überspringen / Einfrieren / Export / Import) ---
     @Slot(str, str, str, result=bool)
     def skipUpdateVersion(self, key: str, version: str, label: str = "") -> bool:
+        return self.skipUpdateVersionWithReason(key, version, label, "", "")
+
+    @Slot(str, str, str, str, str, result=bool)
+    def skipUpdateVersionWithReason(self, key: str, version: str, label: str = "",
+                                    reason: str = "", source: str = "") -> bool:
         if not str(key or "").strip():
             return False
-        version_pins.skip_version(key, version, label)
+        version_pins.skip_version(key, version, label, reason=reason, source=source)
         self.pinsChanged.emit()
         return True
 
     @Slot(str, str, result=bool)
     def holdUpdateItem(self, key: str, label: str = "") -> bool:
+        return self.holdUpdateItemWithReason(key, label, "", "")
+
+    @Slot(str, str, str, str, result=bool)
+    def holdUpdateItemWithReason(self, key: str, label: str = "",
+                                 reason: str = "", source: str = "") -> bool:
         if not str(key or "").strip():
             return False
-        version_pins.hold_item(key, label)
+        version_pins.hold_item(key, label, reason=reason, source=source)
         self.pinsChanged.emit()
         return True
 
@@ -393,15 +418,109 @@ class Backend(QObject):
         self.pinsChanged.emit()
         return True
 
+    @Slot(str, result=bool)
+    def clearPins(self, kind: str = "all") -> bool:
+        version_pins.clear_pins(kind)
+        self.pinsChanged.emit()
+        return True
+
+    @Slot(result=str)
+    def exportPinsJson(self) -> str:
+        return version_pins.export_pins_json()
+
+    @Slot(str, result="QVariant")
+    def importPinsJson(self, raw: str) -> dict:
+        try:
+            res = version_pins.import_pins_json(raw, merge=True)
+            self.pinsChanged.emit()
+            return {"ok": True, **res}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
     @Slot(result="QVariantList")
     def pinnedEntries(self):
-        pins = version_pins.load_pins()
-        out = []
-        for key, label in sorted(pins.get("held", {}).items()):
-            out.append({"key": key, "label": label or key, "version": "", "reason": "held"})
-        for key, ver in sorted(pins.get("skipped", {}).items()):
-            out.append({"key": key, "label": key, "version": ver, "reason": "skipped"})
-        return out
+        return version_pins.list_entries()
+
+    # --- App-Favoriten, Berechtigungen, Export & Wartung --------------------
+    @Slot(str, result=bool)
+    def isFavoriteApp(self, appId: str) -> bool:
+        return str(appId or "") in self._favorites
+
+    @Slot(str, result=bool)
+    def toggleFavoriteApp(self, appId: str) -> bool:
+        aid = str(appId or "").strip()
+        if not aid:
+            return False
+        if aid in self._favorites:
+            self._favorites.remove(aid)
+            now_fav = False
+        else:
+            self._favorites.append(aid)
+            now_fav = True
+        save_json(FAVORITES_FILE, self._favorites)
+        self.favoritesChanged.emit()
+        return now_fav
+
+    @Slot(str, str)
+    def fetchFlatpakPermissions(self, appId: str, scope: str = "user") -> None:
+        from .backend.util import AsyncTask
+        task = AsyncTask(lambda: {
+            "app_id": appId,
+            "permissions": self.apps.flatpak_permissions(appId, scope),
+        })
+        self._perm_task = task
+        task.signals.done.connect(self.appPermissionsDone.emit)
+        task.signals.error.connect(lambda _e: self.appPermissionsDone.emit({"app_id": appId, "permissions": []}))
+        task.start()
+
+    @Slot(str, result=int)
+    def clearFlatpakCache(self, appId: str) -> int:
+        return self.apps.clear_flatpak_cache(appId)
+
+    @Slot(result=bool)
+    def copyAppsMarkdown(self) -> bool:
+        from .backend.app_manager import format_apps_markdown
+        return self.copyText(format_apps_markdown(self.apps.apps))
+
+    @Slot()
+    def repairFlatpakUserAsync(self) -> None:
+        from .backend.util import AsyncTask
+        task = AsyncTask(self.apps.repair_flatpak_user)
+        self._maint_task = task
+        task.signals.done.connect(lambda ok: self.maintenanceDone.emit(
+            "flatpak-repair", bool(ok),
+            "Flatpak-Installation erfolgreich geprüft und repariert"
+            if ok else "Flatpak-Reparatur fehlgeschlagen"))
+        task.signals.error.connect(lambda _e: self.maintenanceDone.emit(
+            "flatpak-repair", False, "Flatpak-Reparatur fehlgeschlagen"))
+        task.start()
+
+    @Slot()
+    def rebuildIconCacheAsync(self) -> None:
+        from .backend.util import AsyncTask
+        from .backend.util import run as _run
+
+        def _do():
+            hicolor = Path.home() / ".local" / "share" / "icons" / "hicolor"
+            if hicolor.is_dir():
+                _run(["gtk-update-icon-cache", "-f", str(hicolor)], timeout=20)
+            self.refreshIcons()
+            return True
+
+        task = AsyncTask(_do)
+        self._icon_maint_task = task
+        task.signals.done.connect(lambda ok: self.maintenanceDone.emit(
+            "icon-cache", bool(ok), "Icon-Cache wurde neu aufgebaut"))
+        task.signals.error.connect(lambda _e: self.maintenanceDone.emit(
+            "icon-cache", False, "Icon-Cache konnte nicht neu aufgebaut werden"))
+        task.start()
+
+    @Slot(result=str)
+    def clipboardText(self) -> str:
+        try:
+            return str(QGuiApplication.clipboard().text() or "")
+        except Exception:  # noqa: BLE001
+            return ""
 
     # --- QML-Helfer --------------------------------------------------------
     @Slot(result="QVariantList")
